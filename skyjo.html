@@ -183,7 +183,9 @@
     <p>Le but est d'avoir le total de points le plus bas. La partie s'arrête dès qu'un joueur
        atteint <b>100 points</b> ou plus : le joueur avec le total le plus bas l'emporte.</p>
     <p>Tu joues contre <b>trois adversaires</b> gérés par l'ordinateur.</p>
+    <p id="resumeInfo" hidden></p>
     <div class="actions">
+      <button class="primary" id="btnResume" hidden>Reprendre la partie</button>
       <button class="primary" id="btnStart">Commencer</button>
       <button id="btnRules2">Voir les règles</button>
     </div>
@@ -213,6 +215,8 @@
        son total est nul ou négatif.</p>
     <p><b>Le paquet :</b> 150 cartes — cinq −2, dix −1, quinze 0, et dix exemplaires de chaque
        valeur de 1 à 12.</p>
+    <p><b>Partie gardée :</b> la partie en cours est enregistrée dans ce navigateur à chaque coup.
+       Ferme la page quand tu veux : tu la reprendras où tu l'as laissée.</p>
     <div class="actions"><button class="primary" id="btnCloseRules">Fermer</button></div>
   </div>
 </div>
@@ -288,6 +292,7 @@ const S = {
   busy: false,
   pick: null,         // la case que l'ordinateur va jouer, montrée avant : { p, idx }
   epoch: 0,           // change à chaque manche : un tour en vol d'une manche passée s'arrête
+  doubled: false,     // le finisseur de la dernière manche comptée a vu son score doublé
 };
 
 const el = (id) => document.getElementById(id);
@@ -345,6 +350,7 @@ function newGame(nPlayers) {
 function startRound() {
   S.epoch++;
   S.pick = null;
+  S.busy = false;     // un tour d'adversaire coupé net par une nouvelle partie le laissait levé
   S.draw = shuffle(buildDeck());
   S.discard = [];
   S.held = null;
@@ -367,8 +373,9 @@ function startRound() {
   }
   S.phase = "setup";
   S.current = 0;
-  setStatus("Retourne <b>2 cartes</b> de ton choix.");
+  setStatus(myStatus());
   render();
+  save();
 }
 
 // Le joueur avec la plus forte somme de cartes visibles commence.
@@ -394,11 +401,13 @@ function beginTurn() {
     S.phase = "ai";
     setStatus(`<b>${p.name}</b> réfléchit…`);
     render();
+    save();          // avant qu'il joue : repris, son tour recommence au début
     aiTurn();
   } else {
     S.phase = "source";
-    setStatus("Pioche une carte ou prends celle de la défausse.");
+    setStatus(myStatus());
     render();
+    save();
   }
 }
 
@@ -447,8 +456,10 @@ async function endRound() {
   if (doubled) totals[finisher] *= 2;
 
   S.players.forEach((p, i) => { p.rounds.push(totals[i]); p.total += totals[i]; });
+  S.doubled = doubled;
 
   const over = S.players.some((p) => p.total >= TARGET);
+  if (over) forget(); else save();   // entre deux manches, la reprise rouvre la feuille
   setStatus(`Fin de la ${over ? "partie" : "manche"} : toutes les cartes se retournent et se comptent…`);
   render();
   const epoch = S.epoch;
@@ -789,6 +800,7 @@ function onCardClick(idx) {
       beginTurn();
     } else {
       render();
+      save();
     }
     return;
   }
@@ -818,11 +830,13 @@ async function humanPlace(idx) {
   const cell = me.grid[idx];
 
   if (!cell.up) {
+    const epoch = S.epoch;
     S.busy = true;
     cell.up = true;
     setStatus(`Tu remplaces un <b>${cell.v}</b>…`);
     render();
     await sleep(REVEAL_MS);
+    if (epoch !== S.epoch) return;   // nouvelle partie, ou partie reprise, pendant la pause
     S.busy = false;
   }
 
@@ -839,8 +853,9 @@ function onDrawClick() {
   S.held = drawCard();
   S.heldFrom = "draw";
   S.phase = "drawn";
-  setStatus(`Tu as pioché un <b>${S.held}</b> : échange-le avec une carte, ou défausse-le pour retourner une carte cachée.`);
+  setStatus(myStatus());
   render();
+  save();            // la carte vue ne se repioche pas en rechargeant la page
 }
 
 function onDiscardClick() {
@@ -851,8 +866,9 @@ function onDiscardClick() {
     S.held = S.discard.pop();
     S.heldFrom = "discard";
     S.phase = "swap";
-    setStatus(`Tu prends le <b>${S.held}</b> : choisis la carte à remplacer.`);
+    setStatus(myStatus());
     render();
+    save();
     return;
   }
 
@@ -864,9 +880,22 @@ function onDiscardClick() {
     S.held = null;
     S.heldFrom = null;
     S.phase = "flip";
-    setStatus("Retourne une de tes cartes cachées.");
+    setStatus(myStatus());
     render();
+    save();
   }
+}
+
+/* Ce que dit le statut à chaque étape de ton tour — et à la reprise d'une partie. */
+function myStatus() {
+  switch (S.phase) {
+    case "setup": return "Retourne <b>2 cartes</b> de ton choix.";
+    case "source": return "Pioche une carte ou prends celle de la défausse.";
+    case "drawn": return `Tu as pioché un <b>${S.held}</b> : échange-le avec une carte, ou défausse-le pour retourner une carte cachée.`;
+    case "swap": return `Tu prends le <b>${S.held}</b> : choisis la carte à remplacer.`;
+    case "flip": return "Retourne une de tes cartes cachées.";
+  }
+  return "";
 }
 
 /* ================================================================== RENDU */
@@ -964,6 +993,111 @@ function render() {
 
 function setStatus(html) { el("status").innerHTML = html; }
 
+/* ================================================================ Mémoire */
+/* La partie en cours est gardée dans le navigateur (localStorage) à chaque
+   étape stable : au début de chaque tour, après chacun de tes gestes, à la fin
+   d'une manche. Jamais au milieu d'un tour de l'ordinateur : repris, ce tour
+   recommence au début — même pioche, même décision. Une partie finie est
+   oubliée. Sur GitHub Pages l'origine (ogauchard.github.io) est commune à tous
+   les dépôts du compte, d'où le préfixe de la clé. */
+const SAVE_KEY = "gamebox.skyjo";
+const SAVE_VERSION = 1;
+const SAVED = ["draw", "discard", "current", "dealer", "phase", "held", "heldFrom",
+               "finisher", "roundTurns", "round", "logs", "doubled"];
+
+function save() {
+  const d = { v: SAVE_VERSION };
+  d.players = S.players.map(({ name, ai, policy, grid, total, rounds }) => ({ name, ai, policy, grid, total, rounds }));
+  for (const k of SAVED) d[k] = S[k];
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(d)); }
+  catch (e) { /* stockage refusé ou plein : la partie se joue sans mémoire */ }
+}
+
+function forget() {
+  try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* rien à oublier */ }
+}
+
+/* La partie gardée, ou null. Une sauvegarde abîmée ou d'une autre version est
+   effacée : il faut que les 150 cartes s'y retrouvent et que l'étape enregistrée
+   puisse se jouer. */
+function readSave() {
+  let raw = null, d = null;
+  try { raw = localStorage.getItem(SAVE_KEY); } catch (e) { return null; }
+  if (raw === null) return null;
+  try { d = JSON.parse(raw); } catch (e) { /* illisible */ }
+  if (validSave(d)) return d;
+  forget();
+  return null;
+}
+
+function validSave(d) {
+  if (!d || d.v !== SAVE_VERSION || !Array.isArray(d.players) || d.players.length < 2
+      || !Array.isArray(d.draw) || !Array.isArray(d.discard) || !Array.isArray(d.logs)) return false;
+  const n = d.players.length;
+  if (!Number.isInteger(d.current) || d.current < 0 || d.current >= n) return false;
+  if (d.finisher !== null && !(Number.isInteger(d.finisher) && d.finisher >= 0 && d.finisher < n)) return false;
+  const holding = d.phase === "drawn" || d.phase === "swap";
+  if (holding !== (d.held !== null)) return false;
+  if (["setup", "drawn", "swap", "flip"].includes(d.phase) && d.current !== 0) return false;
+  if (!["setup", "source", "drawn", "swap", "flip", "ai", "over"].includes(d.phase)) return false;
+  if (d.phase === "over" && d.finisher === null) return false;
+  if (d.players.some((p) => !p || p.total >= TARGET)) return false;   // une partie finie n'est pas gardée
+
+  const left = new Map();
+  const deck = buildDeck();
+  for (const v of deck) left.set(v, (left.get(v) || 0) + 1);
+  const cards = [...d.draw, ...d.discard];
+  if (d.held !== null) cards.push(d.held);
+  for (const p of d.players) {
+    if (!p || !Array.isArray(p.grid) || p.grid.length !== CELLS || !Array.isArray(p.rounds)
+        || typeof p.total !== "number") return false;
+    for (const c of p.grid) if (!c.removed) cards.push(c.v);
+  }
+  for (const v of cards) {
+    if (!left.get(v)) return false;
+    left.set(v, left.get(v) - 1);
+  }
+  return cards.length === deck.length;
+}
+
+/* Remet la partie gardée en place, à l'étape où elle a été enregistrée. */
+function restore(d) {
+  S.epoch++;                  // un tour en vol (partie reprise en pleine partie) s'arrête
+  S.players = d.players;
+  S.players[0].ai = false;
+  for (const k of SAVED) S[k] = d[k];
+  S.busy = false;
+  S.pick = null;
+  el("startOverlay").hidden = true;
+  el("scoreOverlay").hidden = true;
+  buildBoard();
+  if (S.phase === "source" || S.phase === "ai") { beginTurn(); return; }
+  if (S.phase === "over") {   // entre deux manches : la feuille de scores
+    setStatus(`Fin de la manche ${S.round}.`);
+    render();
+    showScores(S.doubled, false);
+    return;
+  }
+  setStatus(myStatus());
+  render();
+}
+
+/* L'écran d'accueil propose de reprendre la partie gardée, s'il y en a une. */
+function showStart() {
+  const d = readSave();
+  el("btnResume").hidden = !d;
+  el("resumeInfo").hidden = !d;
+  el("btnStart").textContent = d ? "Nouvelle partie" : "Commencer";
+  el("btnStart").classList.toggle("primary", !d);
+  if (d) {
+    const [me, ...others] = d.players;
+    el("resumeInfo").innerHTML = `Une partie est en cours (manche ${d.round}`
+      + `${d.phase === "over" ? " terminée" : ""}) : toi <b>${me.total}</b>, `
+      + others.map((p) => `${p.name} ${p.total}`).join(", ") + ".";
+  }
+  el("startOverlay").hidden = false;
+}
+
 /* ============================================================== Interface */
 /* Toujours quatre joueurs : toi et trois adversaires « counting ». newGame()
    reste générique — les tests et le banc d'essai y asseyent d'autres tablées
@@ -979,9 +1113,13 @@ el("drawSlot").addEventListener("click", onDrawClick);
 el("discardSlot").addEventListener("click", onDiscardClick);
 
 el("btnStart").addEventListener("click", () => startGame());
+el("btnResume").addEventListener("click", () => {
+  const d = readSave();
+  if (d) restore(d); else showStart();   // effacée entre-temps (un autre onglet l'a finie)
+});
 el("btnNew").addEventListener("click", () => {
   el("scoreOverlay").hidden = true;
-  el("startOverlay").hidden = false;
+  showStart();
 });
 el("btnRules").addEventListener("click", () => { el("rulesOverlay").hidden = false; });
 el("btnRules2").addEventListener("click", () => { el("rulesOverlay").hidden = false; });
@@ -997,6 +1135,8 @@ el("btnNext").addEventListener("click", () => {
   }
   startRound();
 });
+
+showStart();
 </script>
 </body>
 </html>

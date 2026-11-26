@@ -151,7 +151,9 @@ through `jitter()` (the computer's eye and hand), a top-level function a targete
 `simulate()`/`outcome()` predict any shot without touching the state. `loadDomGame(file)` in the harness loads any
 of the eight card games, the two dice games and the Artillerie (a canvas: no 2D context there, nothing is drawn, the
 game plays all the same). In the fake DOM an overlay's `hidden` attribute isn't read: set it in the test before
-relying on it (the Artillerie's keyboard checks the three overlays).
+relying on it (the Artillerie's keyboard checks the three overlays). `loadDomGame(file, store)` takes an optional
+`Map` standing in for `localStorage` (a fresh one by default, returned as `store`): loading a second context on a
+copy of it is reopening the page in the same browser — that is how the Skyjo's saved game is tested.
 
 `Math.random` is **not** seeded in the Asteroids harness, so any check that samples short-lived state at a single
 instant is flaky — the saucer's ~1.15 s enemy bullets were the classic trap (`la soucoupe tire` failed ~18 % of runs
@@ -393,6 +395,29 @@ Two failure modes to watch, both of which have already happened here:
 - **Tuning that overfits `greedy`.** Patience looks nearly free against an opponent that ends rounds early; a
   patient human will narrow the gap. `AI.patience` is the strength/pace dial — lowering it to 16 shortens rounds
   and costs about 20 points of win rate.
+
+### Saved game
+
+The owner asked to leave a game and come back to it: the game in progress is kept in `localStorage`, key
+`gamebox.skyjo` — prefixed because on Pages the origin `ogauchard.github.io` is shared by every repository of the
+account (`file://` works too). Skyjo is the first game to have it.
+
+- **`save()` runs only at stable points**: `startRound()`, each setup flip, `beginTurn()` (yours or an AI's),
+  `onDrawClick`/`onDiscardClick` — so a card you've seen can't be drawn again by reloading — and `endRound()`, which
+  `forget()`s instead once the game is over. **Never in the middle of an AI turn**: resumed, that turn starts again at
+  `beginTurn()`, on the same deck, and `counting` being deterministic it replays the same move (the suite compares a
+  resumed page with the original, move for move).
+- **Reading**: on load `showStart()` calls `readSave()` and, if there is a game, offers « Reprendre la partie » (with
+  the round and the totals) beside « Nouvelle partie ». `validSave()` checks the version, the phase, the 150-card
+  multiset and that a card is held exactly in `drawn`/`swap`; anything else is erased, never half-restored.
+- **`restore()`** bumps `S.epoch` — the header's « Nouvelle partie » then « Reprendre » goes through it too, and the
+  turn in flight on the page stops — rebuilds the board and re-enters the phase: `beginTurn()` for `source` and `ai`,
+  the score sheet for `over` (`S.doubled` is saved for it), `myStatus()` for your steps.
+- A new field of `S` that must survive a reload goes in `SAVED`; a change of its shape bumps `SAVE_VERSION` (old saves
+  are then dropped, not migrated). Storage refused or full: the game plays without memory (tested).
+- Known hole: during the 950 ms reveal of a hidden card you replace, the save is still the one before your click —
+  reloading in that second shows its value for free. Safari erases a site's `localStorage` after seven days without a
+  visit, unless the page was added to the home screen.
 
 ## Architecture — uno.html
 

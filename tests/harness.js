@@ -87,8 +87,10 @@ class FakeEl {
    dernier à ~1 ms, ce qui domine tout le reste sur des milliers de tours.
    Le siège humain se pilote par appels directs aux gestionnaires de clic
    (onHandClick…). Quand le rendu reconstruit une main à chaque tour, inutile
-   de chercher les boutons : on passe l'uid de la carte. */
-function loadDomGame(file) {
+   de chercher les boutons : on passe l'uid de la carte.
+   `store` tient lieu de localStorage : passer le même Map à un second
+   chargement, c'est rouvrir la page dans le même navigateur. */
+function loadDomGame(file, store = new Map()) {
   const byId = new Map();
   const schedule = (fn) => setImmediate(fn);
   const sandbox = {
@@ -100,6 +102,11 @@ function loadDomGame(file) {
       },
       createElement: (tag) => new FakeEl(tag),
     },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, String(v)); },
+      removeItem: (k) => { store.delete(k); },
+    },
     setTimeout: schedule,
     clearTimeout: () => {},
   };
@@ -108,10 +115,10 @@ function loadDomGame(file) {
   vm.runInContext(readInlineScript(file), sandbox, { filename: file.replace(".html", ".js") });
 
   const g = (expr) => vm.runInContext(expr, sandbox);
-  return { g, S: g("S"), byId, tick: () => new Promise((r) => schedule(r)) };
+  return { g, S: g("S"), byId, store, tick: () => new Promise((r) => schedule(r)) };
 }
 
-const loadSkyjo = () => loadDomGame("skyjo.html");
+const loadSkyjo = (store) => loadDomGame("skyjo.html", store);
 const loadUno = () => loadDomGame("uno.html");
 const loadCinqRois = () => loadDomGame("cinq-rois.html");
 const loadTrouDuCul = () => loadDomGame("trou-du-cul.html");
