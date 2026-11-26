@@ -5,14 +5,15 @@ description: Ajoute un nouveau jeu à gamebox de bout en bout — page HTML auto
 
 # Ajouter un jeu à gamebox
 
-Onze jeux ont déjà été faits ainsi ; chacun a buté sur un piège différent, et la liste ci-dessous les récapitule.
+Douze jeux ont déjà été faits ainsi ; chacun a buté sur un piège différent, et la liste ci-dessous les récapitule.
 Le fil conducteur : **un fichier HTML autonome, des règles écrites noir sur blanc, des IA qui ne trichent pas, et une
 suite de tests qui joue des parties entières sous invariants.** Ne rien partager entre les jeux : copier un motif
 d'un autre fichier, oui ; l'importer, non.
 
 Le modèle le plus récent et le plus complet est [trou-du-cul.html](../../../trou-du-cul.html) (avec
 `tests/trou-du-cul.test.js` et `tests/trou-du-cul-bench.js`). Pour un jeu de rami ou de combinaisons, voir aussi
-`cinq-rois.html` ; pour une grille fixe, `skyjo.html` ; pour un jeu d'action sur canvas, `asteroids.html`.
+`cinq-rois.html` ; pour une grille fixe, `skyjo.html` ; pour un jeu d'action sur canvas, `asteroids.html` ; pour un
+canvas dans le gabarit commun, au tour par tour, avec une physique, `artillerie.html`.
 
 ## 1. Fixer les règles avec l'utilisateur, avant d'écrire du code
 
@@ -119,6 +120,14 @@ Les joueurs n'affrontent qu'**une** politique, mais il en faut deux, derrière u
 Les politiques sont des décisions pures ; `aiTurn()` gère le temps et l'animation. **Aucune politique ne lit la main
 d'un autre joueur, la pioche, ni une carte face cachée — même la sienne.** Une version de Skyjo trichait ainsi ; le
 test l'interdit désormais (voir plus bas).
+
+**Un jeu où l'ordinateur pourrait jouer parfait** (l'Artillerie : relief, vent et physique publics, la simulation
+donne le tir exact) : la force n'a plus de sens, c'est une **difficulté** à régler. Elle se met dans le moteur, pas
+dans la politique — une erreur de jugement qui se corrige tir après tir, un tremblement de main, tirés par une
+fonction de premier niveau (`jitter()`) que les tests remplacent —, et la politique reste pure, sans lire cette
+erreur. Le banc lit alors la précision (part des premiers tirs qui touchent, rang du premier qui touche) contre ce
+qu'on a promis à l'utilisateur, et ne compare la stratégie qu'à erreur égale. Le premier réglage touchait six
+premiers tirs sur dix pour une promesse de « rarement » : mesurer avant de croire le chiffre choisi.
 
 **Terminaison.** Avant de livrer, vérifier qu'une table de `sharp` identiques finit ses manches. Deux jeux du dépôt ont
 déjà bouclé sans fin : Skyjo (un bonus « ne pas finir » rendait l'attente toujours rentable — corrigé par une pression

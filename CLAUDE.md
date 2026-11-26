@@ -4,8 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Eleven **independent** games that share no game code. Each is one HTML file with its markup, CSS, and JS inline —
-except that the eight card games and the two dice games load one shared stylesheet, [cartes.css](cartes.css), for their
+Twelve **independent** games that share no game code. Each is one HTML file with its markup, CSS, and JS inline —
+except that the eight card games, the two dice games and the Artillerie load one shared stylesheet, [cartes.css](cartes.css), for their
 common layout (see *Shared layout* below). No build step, no dependencies, no package manager, no framework. Open any file directly
 (`cmd //c start "" asteroids.html`); `file://` works, no server needed. UI strings are French.
 
@@ -33,7 +33,10 @@ common layout (see *Shared layout* below). No build step, no dependencies, no pa
 - [killer.html](killer.html) — *Killer*, the French dice game of attacks and hit points: aim under 11 or over 24 with
   five dice for an attack, last survivor wins. Base rules from the French Wikipedia article, 25 HP for everyone.
   DOM/CSS rendering, dice drawn in CSS.
-- [cartes.css](cartes.css) — the card games' shared layout and components (both dice games and the Solitaire use it too); each game keeps its
+- [artillerie.html](artillerie.html) — *Artillerie*, a **duel** of two tanks on a hilly terrain that craters under the
+  shells: angle, power, a wind that drifts after every shot, three weapons, a little fuel to move, 3 rounds to win.
+  A genre rather than a game — house rules settled with the owner. Canvas terrain inside the shared layout.
+- [cartes.css](cartes.css) — the card games' shared layout and components (both dice games, the Solitaire and the Artillerie use it too); each game keeps its
   tint, card faces and table contents inline.
 - [tests/](tests/) — Node test harness, the only shared code. A new game means a new HTML file plus its own
   `tests/<game>.test.js`; keep the games' logic independent of each other. The **`nouveau-jeu` skill**
@@ -49,7 +52,8 @@ options. The engines stayed generic: `newGame(n)` still seats 2–6, and `startG
 cul, Turkish, 6 qui prend, Rikiki, Solitaire, 5000 and Killer still contain are **benchmark baselines only**, never dealt to a player; Uno had no
 bench, so its weak policy was deleted. **The Solitaire is the one exception to the four players**: a patience is
 played alone (the owner chose that over four players racing on the same deal), so it has no opponents, no `PLAYERS`,
-and its AI is the hint.
+and its AI is the hint. **The Artillerie is the other**: a duel, you against one computer tank (the owner's choice,
+« 1 contre 1 c'est bien »), `PLAYERS = 2`; its engine seats exactly two.
 
 ## Hosting
 
@@ -64,7 +68,7 @@ hash (`cartes.css?v=<hash>`), kept in step by `node tests/cartes.test.js --fix`.
 ## Verifying changes
 
 ```
-node tests/run-all.js          # les douze suites (~9700 assertions, le total varie — cartes et dés sont tirés au hasard)
+node tests/run-all.js          # les treize suites (~10000 assertions, le total varie — cartes et dés sont tirés au hasard)
 node tests/skyjo.test.js       # règles de Skyjo seules
 node tests/uno.test.js         # règles d'Uno seules
 node tests/cinq-rois.test.js   # règles et moteur de combinaisons des Cinq Rois seuls
@@ -75,9 +79,10 @@ node tests/rikiki.test.js      # règles du Rikiki seules
 node tests/solitaire.test.js   # règles du Solitaire et de son indice seules
 node tests/cinq-mille.test.js  # règles et barème du 5000 seuls
 node tests/killer.test.js      # règles du Killer seules
+node tests/artillerie.test.js  # règles, physique et IA de l'Artillerie seules
 node tests/asteroids.test.js   # logique d'Asteroids seule
 node tests/cartes.test.js      # gabarit commun : liens vers cartes.css, empreinte, teintes
-node tests/cartes.test.js --fix  # après toute retouche de cartes.css : met l'empreinte à jour dans les 10 liens
+node tests/cartes.test.js --fix  # après toute retouche de cartes.css : met l'empreinte à jour dans les 11 liens
 ```
 
 No linter and no dependencies — the tests are plain Node, nothing to install. If `node` isn't on PATH (a shell opened
@@ -138,7 +143,15 @@ alone (`await` a few ticks); other seats: `doThrow`/`doKeep(seat, uids)`/`doStop
 `onCardClick(uid)` (one click sends the card and what lies on it to `bestTarget()`, a foundation card excepted),
 `onDrop(src, dst)` — where a drag-and-drop ends — for any other place, `onStockClick`, `onUndoClick`, `onHintClick`; the computer plays through `chooseMove(name)` then `playMove(mv)`. A
 position posed by hand needs a face-down card or a talon card, or its first move starts the auto-finish (that bit while
-writing the suite). `loadDomGame(file)` in the harness loads any of the eight card games and the two dice games.
+writing the suite). Artillerie through `setAim(angle, power)`, `onAngleClick(±1)`/`onPowerClick(±1)` (the − and +
+buttons), `onPointerDown/Move/Up` (the drag that aims; fake events with `pointerId`, `clientX`, `clientY`), `onKey`,
+`onWeaponClick`, `onDriveClick(±1)` (it rolls, `await` a few ticks) and `onFireClick` (the shot plays out alone);
+other seats: `drive(seat, dir)`/`fire(seat)`, after setting `p.angle`, `p.power`, `p.weapon`. Its randomness goes
+through `jitter()` (the computer's eye and hand), a top-level function a targeted test replaces, and
+`simulate()`/`outcome()` predict any shot without touching the state. `loadDomGame(file)` in the harness loads any
+of the eight card games, the two dice games and the Artillerie (a canvas: no 2D context there, nothing is drawn, the
+game plays all the same). In the fake DOM an overlay's `hidden` attribute isn't read: set it in the test before
+relying on it (the Artillerie's keyboard checks the three overlays).
 
 `Math.random` is **not** seeded in the Asteroids harness, so any check that samples short-lived state at a single
 instant is flaky — the saucer's ~1.15 s enemy bullets were the classic trap (`la soucoupe tire` failed ~18 % of runs
@@ -153,15 +166,16 @@ reaches the draw-pile reshuffle or a non-positive finisher total — those are t
 
 ## Shared layout — cartes.css
 
-The eight card games — Skyjo, Uno, Cinq Rois, Trou du cul, Turkish, 6 qui prend, Rikiki, Solitaire — and the two dice games, 5000 and
-Killer, look alike on
+The eight card games — Skyjo, Uno, Cinq Rois, Trou du cul, Turkish, 6 qui prend, Rikiki, Solitaire —, the two dice games, 5000 and
+Killer, and the Artillerie look alike on
 purpose, on desktop as on phones; Asteroids and the landing page stay independent.
 [cartes.css](cartes.css) holds everything that used to be copied four times: base styles, header, buttons, opponent
 panels (`.player`, `.fan`), status, log, actions, the player's area, overlays and sheets, and the phone and short-screen
 rules. Each game links it **before** its own `<style>`, which keeps only what is the game's own: its tint, its card
 faces, the contents of its table, its hand. The DOM is the same skeleton everywhere — `header`, then in `main`:
 `#opponents`, `#table`, `#status`, `#log`, optional `#actions`, `#me` (`.name` + the hand or grid). The Solitaire,
-played alone, has neither `#opponents` nor `#me`: the whole game is the table.
+played alone, has neither `#opponents` nor `#me`: the whole game is the table. The Artillerie's table is a canvas, its
+`#opponents` a single panel.
 
 - **One layout at every width**: opponents on top, the hand at the bottom, and `#table` in between as
   `flex: 1 1 0; container-type: size`, so it takes exactly the height left. Each game sizes its table cards in
@@ -178,9 +192,9 @@ played alone, has neither `#opponents` nor `#me`: the whole game is the table.
 - **Phones** (`max-width: 560px`): the three opponents become a grid with one equal column each, overlays become
   bottom-anchored sheets.
 
-After editing `cartes.css`, run `node tests/cartes.test.js --fix`: it stamps the new content hash into the ten links,
+After editing `cartes.css`, run `node tests/cartes.test.js --fix`: it stamps the new content hash into the eleven links,
 and the suite fails until they match. Measure any sizing change with the `capture` skill's `fit.js` sweep (laptop
-1366×650 to 1920×950, phones 375×667 to 412×915, small and big hands): all ten games fit with no scroll at every one
+1366×650 to 1920×950, phones 375×667 to 412×915, small and big hands): all eleven games fit with no scroll at every one
 of those sizes (Turkish's only exception: a 30-card hand on an iPhone SE scrolls a little). `fit.js` switches CSS
 animations off before measuring: headless Edge doesn't advance them in virtual time, and a card frozen at the start of
 its `pop` (24 px lower) reads as a false overflow. Landscape phones fall outside the 560 px query and get the desktop layout.
@@ -217,6 +231,10 @@ height. What each game shows:
   card falls `FRONT_MS` apart, yours too.
 - **Solitaire** has no computer turn. What moves by itself is the auto-finish, one card every `AUTO_MS`, announced in
   the status; the hint stays ringed and written in the status until your next action.
+- **Artillerie** was written paced: the computer thinks `THINK_MS`, rolls one press at a time (`DRIVE_MS` a metre),
+  then its barrel swings to its aim (`AIM_MS`) and the aim stays shown with the weapon (`SHOW_MS`, « Nora vise : 52° ←,
+  force 71 · gros obus ») before it fires; every shot, yours too, flies at 1.5 × real time, each explosion lands at its
+  hour, the tanks fall (`FALL_MS`), and the result stays `RESULT_MS`, the PV lost on the panel hit.
 
 Some engine functions became asynchronous, so a targeted test awaits a few ticks after them: Turkish's failing
 `doBlind`, Cinq Rois' `afterDiscard` on a going out, Trou du cul's closing `doPlay` and `nextGive`, Uno's
@@ -1328,3 +1346,130 @@ last turn; `.target` makes them pulse and clickable when you choose a target, `.
 so it never wraps on a phone, the outcome being written just above — and one button per target when choosing, so
 its height never moves. The `fit.js` sweep fits at every size, the fullest tray (five hits thrown again plus four
 more) included.
+
+## Architecture — artillerie.html
+
+### Rules as implemented
+
+A genre (the artillery duel), not a game with a source: every rule is the owner's choice or a reading agreed with
+them, all stated in the rules panel. The owner's choices: a **duel** (you against one computer tank, « 1 contre 1
+c'est bien »), **3 winning rounds**, a wind that **drifts after every shot**, the computer aiming **like a very good
+player** (it computes, but misjudges first and corrects from its impacts, and its hand trembles), **weapons and
+movement** both.
+
+- **The world** is `W` = 1000 units wide (1 unit = 1 m in the texts), y up; the screen is only a view. `fitCanvas()`
+  gives the canvas the table's whole height and the width that shows the whole terrain with at least `VIEW_MIN` (500)
+  of world height: lots of sky on a portrait phone, bands on a short laptop. Physics never sees a pixel.
+- **The terrain** (`makeGround`): four sine waves of random height and phase, sometimes a hill in the middle,
+  clamped to 40–460, then a flat pad under each tank. The tanks are placed in their third (x 70–260 and 740–930).
+- **A shot**: angle 0–180 (0 right, 90 up), power 1–100 → speed `power / 100 × VMAX` (760), gravity `G` 400, the wind
+  a horizontal acceleration of `WIND_ACC` (6) per notch, semi-implicit Euler at `DT` 1/120 s. A shell explodes at its
+  first contact with the ground or a tank — a circle of `TANK_R` 15 centred `TANK_H` 10 above the tank's ground
+  point, the shooter's own ignored until the shell has left it; out by a side it is lost; above the view it goes on
+  (an arrow at the top shows it). A barrel whose tip is in the ground explodes at once: shooting low into a wall hurts.
+- **Weapons**, counted again each round: the obus (unlimited, crater 30, radius 44, 30 HP at contact), the gros obus
+  (2: 56, 72, 55), the grappe (1: at its first contact it bursts into five bombs thrown the same way every time —
+  deterministic, so predictable — each crater 20, radius 30, 15 HP). Damage is full when the blast touches the tank's
+  circle and falls linearly to 0 at the radius; **the shooter can hurt itself**.
+- **Craters** (`dig`): a lens whose half-height is `CRATER_DEPTH` (0.55) × r at the centre and 0 at the edge; the
+  earth it covers disappears and the earth above it comes down by as much, so the ground only ever goes down, never
+  below `FLOOR`. A lens, not a circle: a circle's rim is vertical, a tank in a crater could never drive out; a lens on
+  flat ground slopes 1.1 at most, under `MAX_SLOPE`. Steeper steps still happen where craters overlap.
+- **Falls**: once all the shot's explosions are applied, each tank settles on the ground under its centre; beyond
+  `FALL_FREE` (6 m) it loses `FALL_DMG` (0.4) HP per metre.
+- **Driving**: before shooting, any number of presses of `STEP` 25 m while fuel lasts (`FUEL` 200 m a round). `reach()`
+  stops at a metre-to-metre step steeper than `MAX_SLOPE` (1.2), 20 m from an edge, 40 m from the other tank.
+- **The wind**: an integer from −10 to 10, drawn within ±6 at the start of a round, then `drift()` after every shot:
+  −2 to +2, 0 or ±1 most of the time.
+- **A round** ends when a tank is at 0 HP or less. If one shot destroys both, the round is void and replayed (the
+  counter goes on, so the first shooter alternates as usual). `SHOT_CAP` (80 shots) voids a round too — a guarantee
+  the benches never reach. The first shooter alternates by round, you first; 3 rounds won take the game.
+
+### Flow
+
+`S.phase`: `aim` (your turn: drive, choose the weapon, aim, fire) → `move` while a tank rolls → `fly` → `boom` →
+`result` → the next turn; `ai` while the computer thinks and shows its aim; `over` at the end of a round (the sheet
+waits `END_MS`). `beginTurn()` is the only place a turn starts. `fire(seat)` computes the whole shot at once with
+`simulate()` (flights and explosions, timestamped, without touching the state), then plays it: each explosion at its
+hour through `applyBlast()` (damage, then `dig`), the falls, the history entry (`S.history`, public: where it landed,
+how near, what each tank lost), the verdict in the status, and `afterShot()` (a destroyed tank ends the round,
+otherwise the wind drifts and the turn passes). `outcome(sim)` predicts exactly what `fire` will do, on a copy of the
+ground: the suite checks, shot by shot, that the damage and the terrain left are the prediction. The canvas is redrawn
+every frame from the state (`frame()`/`draw()`): a flight by its elapsed time × `TIME_SCALE`, a tank that rolls, falls
+or swings its barrel by `p.drive`/`p.fall`/`p.swing`. `render()` only writes the DOM: panels, status, commands.
+
+The commands are always all there (« ◀ » « ▶ », the weapon, angle and power with − and +, « Feu ! »), disabled outside
+your turn, so the table never resizes. The drag aims from anywhere on the terrain: its direction is the shot's, its
+length the power (full at 0.42 of the field's smaller side); downward, the barrel stays horizontal; under 8 px it is a
+tap and aims nothing. Keyboard: arrows, Shift for 5 notches, Space or Enter to fire.
+
+### Opponent AI
+
+`move(p, seat) -> presses` (signed) and `shot(p, seat) -> { weapon, angle, power }`, sanitised by `decideMove`/
+`decideShot`. **Nothing is hidden**, so the suite's anti-cheat check is 5000's purity check — no state change, no
+`Math.random` during a policy call — plus one thing: no policy reads `p.err`, the computer's own misjudgment (a
+counting `Proxy` during every call).
+
+**The eye is the difficulty, and it lives in the engine.** With the terrain, the wind and the physics public, the
+simulation gives the exact shot, so a policy that only computed would hit every time. The engine draws, through
+`jitter()`, an error of judgment `p.err` at the start of a round (`AI.eyePower` of the power, `AI.eyeAngle` degrees),
+shrinks it by `AI.learn` after each of the computer's shots (it corrects from its impact), draws it fresh when it
+drives (`resetEye`: no more references), blurs it by `AI.moved` × a first shot's error when *you* drive, and adds a
+hand tremble (`AI.handPower`, `AI.handAngle`) to every shot (`handOf`). Both policies have the same eye: the bench
+compares how they aim and choose, not how they see.
+
+- `simple` (bench baseline) brackets: 55° toward the other tank, the first power from the range on flat ground without
+  wind; then, among its shots from this place on the tank at its place, the strongest that fell short and the weakest
+  that fell long, and the middle of the two; with only one side, the last power corrected by the ratio of distances
+  (20 % at most), or 15 % for a lost shell; a hit is repeated. Bracketed within one notch without hitting — the tank
+  hides behind a hill — it lobs at 72°. The gros obus once it landed within 50 m, never the grappe, never drives.
+- `sharp` (« Redoutable ») simulates. For each elevation from 15° to 80° (5° steps, then ±2.5° around the best),
+  `aimPower()` finds the power that lands the obus on the other tank (a scan of the power, then a bisection on the
+  sign of the miss); `expectShot()` then scores that shot over nine offsets of what its hand and eye may do (`OFFSETS`
+  × the error expected after `p.since` shots — knowledge of itself, not `p.err`): HP taken, the fall included, its
+  own counted against it (`AI.self`), a kill as a bonus (`AI.kill`), its own death as a cost (`AI.death`). It keeps
+  the surest elevation, then the weapon that pays most over those nine shots minus what keeping it is worth
+  (`AI.spendBig`, `AI.spendCluster`). It **rolls** (`move`) when the other's last shot fell within `AI.dodge`
+  (60 m) of it and it hasn't moved since: `AI.steps` (2) presses away from the impact, fuel allowing — trading its
+  own references for blurring the other's aim.
+
+**The pitfalls that bit here.** The first eye (`eyePower` 0.06) hit with **six first shots in ten** — the promise was
+« rarely »: a blast covers ±60 m around a tank, about ±4 % of the power at 600 m. And once the eye was wider, the AI
+fired **both gros obus on its first two shots** (90 % and 99 % of the time): with a wide error the bigger radius pays
+on average, and keeping one was priced 8 HP. Priced 22 — its surplus once in range, about 25 HP — it ranges with
+obus and fires the gros obus once close. The simple policy first corrected by the ratio of distances alone, and
+looped against a hill: a shell stopped by the hill made it fire far harder, the shell left the terrain, came back on
+the hill…, twice up to `SHOT_CAP` in 63 rounds; bracketing and the lob fixed it.
+
+```
+node tests/artillerie-bench.js 200          # 1 redoutable contre 1 tranquille
+node tests/artillerie-bench.js sweep 100    # réglages de l'objet AI (un 4e argument « dodge 60,learn 0.65 » en choisit)
+node tests/artillerie-bench.js face 200     # chaque réglage contre le livré, en duel
+node tests/artillerie-bench.js stall 100    # 2 redoutables : durée des manches et des parties
+```
+
+Reference points at the shipped settings, 300 games against `simple` (each side shooting first every other game):
+**99.0 % wins**, 86.3 % of the rounds. Shot by shot within a round it hits with 17 % of its first shots (4 HP on
+average), 37 % of its second and 55 % of its third, and fires the gros obus once in range (1 % of first shots, 46 %
+of fourth ones); `simple` hits 26 % of its shots. A decision takes 20–45 ms in Node. Two sharps — the opponent a
+player meets: 18.6 shots a round, nine in ten under 30, 53 at most over 150 games (`SHOT_CAP` never reached), 4.1
+rounds a game, **8.1 minutes** on screen at the AI's pace (nine in ten under 11). Duels against the shipped settings,
+200 games each: **dodging is the strength** — `dodge 0` wins only 26.5 %. It also doubles the length: without it two
+sharps play 8-shot rounds, 3.5 minutes a game, since every dodge costs the dodger its references and the other its
+aim. `dodge 120` makes 54.5 %, within the noise, not taken (more rolling). Keeping rare weapons cheaper (`spend 8`,
+it fires both gros obus at once) makes 42.5 %, dearer (`spend 40`, it hardly fires them) 30.0 %. The eye settings
+(`eye`, `learn`, `hand`) are the difficulty: judge them on the shot-by-shot profile (`profile()` in the bench)
+against what was promised to the owner, not on a win rate.
+
+### Rendering and layout
+
+The shared layout (see *Shared layout*): `#opponents` holds Nora's panel, `#me` yours — the same panel, the name and
+HP, on the right the rounds won (★), the rare weapons left and the fuel, the HP gauge below; a bubble on Nora's panel
+tells its last shot, and the HP a shot takes show on the panel it hit (`.delta`). The table is the canvas, the wind a
+pill on it. `#actions` is static markup, only updated (`renderActions`); on phones the angle and power go to a second
+row, under the thumb. The canvas draws the terrain, the dotted trace of each side's last shot, the tanks (drawn at a
+scale of 0.45 at least, readable on a phone), the aim as a dotted line from the barrel — yours, and the computer's
+while it shows it —, shells and bombs with their trail, the explosions, and the HP lost rising. The `fit.js` sweep
+fits at every size: a 750 × 375 field on a 1366×650 laptop, a field the phone's width and mostly sky on a portrait
+phone. The landing page's preview is an inline SVG (`.p-art`), whole in the card; on phones, where the card is taller
+than wide, it is scaled up and its sky and earth overflow the drawing, so no seam shows.

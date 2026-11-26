@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Gamebox</title>
-<meta name="description" content="Asteroids, Skyjo, Uno, Les Cinq Rois, Trou du cul, Turkish, 6 qui prend, le Rikiki, le Solitaire, le 5000 et le Killer, jouables directement dans le navigateur.">
+<meta name="description" content="Asteroids, Skyjo, Uno, Les Cinq Rois, Trou du cul, Turkish, 6 qui prend, le Rikiki, le Solitaire, le 5000, le Killer et l'Artillerie, jouables directement dans le navigateur.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎮</text></svg>">
 <style>
   :root {
@@ -403,6 +403,12 @@
     text-shadow: 0 2px 6px rgba(0,0,0,.6);
   }
 
+  /* Artillerie : un ciel du soir, deux chars, un obus qui arrive sur le second.
+     Sur téléphone, la vignette est plus haute que large : le dessin y tient en
+     entier, et le fond prolonge le ciel au-dessus et la terre en dessous. */
+  .p-art { background: linear-gradient(#14223a 50%, #3f2d19 50%); }
+  .p-art svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }   /* ciel et terre débordent du dessin, sans couture */
+
   footer { text-align: center; color: var(--dim); font-size: 13px; margin-top: 30px; }
   footer a { color: inherit; }
 
@@ -417,6 +423,7 @@
     .preview { width: 38%; flex: none; aspect-ratio: auto; min-height: 128px; border-bottom: 0; border-right: 1px solid var(--line); }
     .art { --s: .6; }
     .sk-grid { --s: .6; }
+    .p-art svg { transform: scale(1.4); }      /* les bords du ciel tombent, les deux chars restent */
     .info { padding: 12px 14px; }
     .info h2 { font-size: 18px; }
     .info p { font-size: 13px; }
@@ -431,7 +438,7 @@
 <main>
   <header>
     <h1>GAMEBOX</h1>
-    <p>Onze jeux, directement dans le navigateur.</p>
+    <p>Douze jeux, directement dans le navigateur.</p>
   </header>
 
   <nav class="games">
@@ -621,6 +628,45 @@
       <div class="info">
         <h2>Killer</h2>
         <p>Le jeu de dés : vise sous 11 ou au-dessus de 24 pour obtenir une attaque, et frappe qui tu veux. Le dernier survivant gagne, contre 3 adversaires.</p>
+        <span class="play">Jouer →</span>
+      </div>
+    </a>
+    <a class="game" href="artillerie.html">
+      <div class="preview p-art" aria-hidden="true">
+        <svg viewBox="0 0 200 125">
+          <defs>
+            <linearGradient id="artSky" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#14223a"/><stop offset=".65" stop-color="#3b5370"/><stop offset="1" stop-color="#b88458"/>
+            </linearGradient>
+            <linearGradient id="artEarth" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#8a6a3c"/><stop offset="1" stop-color="#3f2d19"/>
+            </linearGradient>
+            <radialGradient id="artBoom">
+              <stop offset="0" stop-color="#fff5c8"/><stop offset=".45" stop-color="#ffaa3c"/><stop offset="1" stop-color="#dc3c1e" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+          <rect y="-80" width="200" height="205" fill="#14223a"/>
+          <rect width="200" height="125" fill="url(#artSky)"/>
+          <path d="M0,96 L30,95 C40,94 46,90 52,90 L60,90 C70,90 76,100 90,99 C102,98 106,66 118,64 C130,62 134,84 144,88 L156,88 C166,88 176,80 200,78 L200,125 L0,125 Z" fill="url(#artEarth)"/>
+          <rect y="124.5" width="200" height="80" fill="#3f2d19"/>
+          <path d="M0,96 L30,95 C40,94 46,90 52,90 L60,90 C70,90 76,100 90,99 C102,98 106,66 118,64 C130,62 134,84 144,88 L156,88 C166,88 176,80 200,78" fill="none" stroke="#9bb85a" stroke-width="1.6"/>
+          <path d="M61,82 Q100,-14 146,85" fill="none" stroke="#fff3c4" stroke-width="1.2" stroke-dasharray="2 3.5" opacity=".85"/>
+          <g transform="translate(56 90)">
+            <line x1="0" y1="-6.5" x2="5.5" y2="-12" stroke="#e9eef2" stroke-width="2" stroke-linecap="round"/>
+            <path d="M-4,-6.5 A4,4 0 0 1 4,-6.5 Z M-8.5,-2.5 L8.5,-2.5 L6.5,-6.5 L-6.5,-6.5 Z" fill="#8fd3ff"/>
+            <rect x="-9" y="-3" width="18" height="3" rx="1.5" fill="#2a2f36"/>
+          </g>
+          <g transform="translate(152 88)">
+            <line x1="0" y1="-6.5" x2="-6" y2="-11.5" stroke="#e9eef2" stroke-width="2" stroke-linecap="round"/>
+            <path d="M-4,-6.5 A4,4 0 0 1 4,-6.5 Z M-8.5,-2.5 L8.5,-2.5 L6.5,-6.5 L-6.5,-6.5 Z" fill="#ff9a76"/>
+            <rect x="-9" y="-3" width="18" height="3" rx="1.5" fill="#2a2f36"/>
+          </g>
+          <circle cx="146" cy="85" r="11" fill="url(#artBoom)"/>
+        </svg>
+      </div>
+      <div class="info">
+        <h2>Artillerie</h2>
+        <p>Règle l'angle et la force, tiens compte du vent, et détruis le char d'en face sur un relief qui se creuse. En duel, en 3 manches gagnantes.</p>
         <span class="play">Jouer →</span>
       </div>
     </a>

@@ -78,7 +78,9 @@ class FakeEl {
 }
 
 /* ------------------------------------------------ Jeux de cartes (DOM) */
-/* Skyjo, Uno, Les Cinq Rois, Trou du cul, Turkish, 6 qui prend, le Rikiki, le Solitaire, le 5000 et le Killer (dés) se chargent de la même façon.
+/* Skyjo, Uno, Les Cinq Rois, Trou du cul, Turkish, 6 qui prend, le Rikiki, le Solitaire, le 5000, le Killer (dés)
+   et l'Artillerie se chargent de la même façon (l'Artillerie dessine sur un canvas : sans contexte 2D ici, rien
+   n'est dessiné, la partie se joue quand même).
    L'horloge du bac à sable déclenche immédiatement : les temporisations
    d'animation de l'IA s'effondrent et une partie entière tient en quelques
    millisecondes. setImmediate plutôt que setTimeout(fn, 0) — Node bride ce
@@ -119,6 +121,7 @@ const loadCinqMille = () => loadDomGame("cinq-mille.html");
 const loadKiller = () => loadDomGame("killer.html");
 const loadRikiki = () => loadDomGame("rikiki.html");
 const loadSolitaire = () => loadDomGame("solitaire.html");
+const loadArtillerie = () => loadDomGame("artillerie.html");
 
 /* -------------------------------------------------------------- Asteroids */
 /* On retient le rappel de requestAnimationFrame pour le rejouer avec des
@@ -234,4 +237,4 @@ function checker() {
   return { ok, okOnce, report, state };
 }
 
-module.exports = { ROOT, FakeEl, loadSkyjo, loadUno, loadCinqRois, loadTrouDuCul, loadTurkish, loadSixQuiPrend, loadCinqMille, loadKiller, loadRikiki, loadSolitaire, loadAsteroids, checker, globalClashes };
+module.exports = { ROOT, FakeEl, loadSkyjo, loadUno, loadCinqRois, loadTrouDuCul, loadTurkish, loadSixQuiPrend, loadCinqMille, loadKiller, loadRikiki, loadSolitaire, loadArtillerie, loadAsteroids, checker, globalClashes };

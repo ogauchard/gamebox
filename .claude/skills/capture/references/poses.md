@@ -250,3 +250,45 @@ for (let t = 0; t < 30; t++) {
   newGame();
 }
 ```
+
+## Artillerie : ta visée, l'ordinateur qui vise, un obus en vol, une fin de manche
+
+Le terrain est un canvas redessiné à chaque image par `requestAnimationFrame` depuis l'état : une pose n'a qu'à
+poser l'état. Ta visée, la trace d'un tir précédent dessinée (geler l'ordinateur d'abord) :
+
+```js
+aiTurn = async () => {};
+el("btnStart").click();
+setAim(52, 74);
+S.players[0].trace = simulate(0, 60, 66, "obus", S.wind).flights; render();
+```
+
+L'ordinateur qui montre sa visée, son canon tourné, l'arme dite dans le statut :
+
+```js
+aiTurn = async () => {};
+el("btnStart").click();
+const q = S.players[1];
+S.current = 1; S.phase = "ai"; q.weapon = "gros"; q.angle = 128; q.power = 71; S.plan = { kind: "aim" }; render();
+```
+
+Un obus en vol (ici une grappe) : son départ dans le passé, avec un petit `--budget` (600 à 800) pour le prendre
+en l'air — le dessin avance avec `now()`, en temps virtuel.
+
+```js
+aiTurn = async () => {};
+el("btnStart").click();
+const p = S.players[0];
+p.weapon = "grappe"; p.angle = 58; p.power = 70;
+S.phase = "fly"; S.busy = true; S.flight = { sim: simulate(0, 58, 70, "grappe", S.wind), start: now() - 800 }; render();
+```
+
+Une fin de manche réelle (la feuille) : l'ordinateur joue ta place, `--budget 240000`.
+
+```js
+el("btnStart").click();
+S.players[0].ai = true; S.players[0].policy = "sharp"; aiTurn();
+```
+
+Les jauges de PV ont une transition de largeur : sans `fit.js` (qui coupe les transitions), Edge headless peut la
+montrer à mi-course.

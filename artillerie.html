@@ -1,0 +1,1575 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Artillerie</title>
+<link rel="stylesheet" href="cartes.css?v=a75e348d">
+<style>
+  /* Gabarit, en-tête, boutons, vignettes, statut, journal, feuilles : cartes.css.
+     Ici : la teinte, le terrain (un canvas qui prend toute la table), le vent,
+     les PV, le carburant et les armes, les réglages de la visée. */
+  :root {
+    --bg: #10130d;
+    --panel: #1b2016;
+    --line: #353e29;
+    --text: #eef1e6;
+    --dim: #a5ad95;
+    --bg-top: #2b3420;
+    --btn: #232a1a;
+    --btn-hover: #2e3722;
+    --ok: #7fd08a;
+    --ko: #f0907e;
+    --blood: #e0473f;
+    --you: #8fd3ff;          /* ton char, ta trace */
+    --foe: #ff9a76;          /* le char de l'ordinateur */
+  }
+
+  /* ------------------------------------------------------------------ Table */
+  /* Le canvas prend toute la hauteur de la table ; sa largeur suit, sans
+     dépasser ce qu'il faut pour montrer toujours VIEW_MIN de hauteur de monde
+     (voir fitCanvas). Le vent est posé dessus, en haut. */
+  #table { position: relative; }
+  #field {
+    display: block;
+    border-radius: 10px;
+    touch-action: none;      /* glisser vise : pas de défilement, pas de zoom */
+  }
+  #field.aiming { cursor: crosshair; }
+  #wind {
+    position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+    padding: 2px 12px; border-radius: 999px;
+    background: rgba(8,12,18,.62); border: 1px solid rgba(255,255,255,.14);
+    font-size: 13px; color: var(--dim); white-space: nowrap;
+    pointer-events: none;
+  }
+  #wind b { color: var(--text); font-size: 15px; letter-spacing: -1px; margin: 0 3px; }
+  #wind:empty { display: none; }
+
+  /* ------------------------------------------------- Les deux panneaux */
+  /* L'adversaire en haut, toi en bas, même panneau : le nom et les PV, à droite
+     les manches gagnées, les armes rares et le carburant ; la jauge des PV
+     dessous. */
+  #opponents .player, #me {
+    width: 440px; max-width: 100%;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 7px 11px 9px;
+    position: relative;
+  }
+  .row { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .row .name { margin: 0; }
+  #opponents .player .name > :first-child { color: var(--foe); }
+  #opponents .player.active .name > :first-child { color: var(--accent); }
+  #me .name > :first-child { color: var(--you); }
+  #me.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .marks { display: flex; gap: 5px; align-items: center; margin-left: auto; font-size: 11.5px; color: var(--dim); }
+  .marks span { border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; white-space: nowrap; }
+  .marks .out { opacity: .4; text-decoration: line-through; }
+  .marks .wins { border-color: transparent; color: var(--accent); letter-spacing: 1px; padding: 0; }
+  .bubble {
+    position: absolute; top: -8px; right: 8px;
+    font-size: 11px; font-weight: 800;
+    padding: 1px 7px; border-radius: 999px;
+    background: var(--btn); color: var(--dim); border: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  .bubble.hit { background: #8e2c38; border-color: #b4414f; color: #fff; }
+  .bubble[hidden] { display: none; }
+
+  /* Les PV : vert, puis jaune sous 50, rouge sous 25. */
+  .meter { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
+  .meter i { display: block; height: 100%; width: var(--w, 0%); background: var(--ok); border-radius: inherit; transition: width .4s; }
+  .meter.mid i { background: var(--accent); }
+  .meter.low i { background: var(--blood); }
+
+  /* Les PV perdus par le dernier tir, sur le char touché, le temps du résultat. */
+  .delta {
+    position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+    font-size: 19px; font-weight: 900; line-height: 1;
+    padding: 4px 10px; border-radius: 999px;
+    color: #fff; background: var(--blood); box-shadow: 0 4px 12px rgba(0,0,0,.5);
+    pointer-events: none;
+    animation: delta .3s ease-out;
+  }
+  .delta[hidden] { display: none; }
+  #me .delta { position: static; transform: none; font-size: 14px; padding: 1px 8px; box-shadow: none; }   /* pas de display : il battrait [hidden] */
+  @keyframes delta { from { opacity: 0; scale: .6; } }
+
+  /* ---------------------------------------------------------- Les commandes */
+  /* Une rangée : rouler, l'arme, l'angle et la force (la valeur, un cran de
+     part et d'autre), Feu. Toujours là, désactivées hors de ton tour : la
+     table ne change pas de taille d'un tour à l'autre. */
+  #actions { align-items: center; }
+  #actions .step { min-width: 46px; }
+  #actions .arm { min-width: 128px; }
+  #actions .fire { min-width: 104px; }
+  #aim { display: flex; gap: 14px; }
+  .knob { display: flex; align-items: center; gap: 5px; }
+  #actions .knob button { min-width: 0; width: 36px; height: 34px; padding: 0; font-size: 18px; font-weight: 700; line-height: 1; }
+  .knob span { min-width: 70px; text-align: center; line-height: 1.1; }
+  .knob small { display: block; font-size: 10.5px; color: var(--dim); }
+  .knob b { font-size: 16px; font-variant-numeric: tabular-nums; }
+
+  /* --------------------------------------------------------------- Feuilles */
+  .sheet .scale { display: grid; grid-template-columns: auto 1fr; gap: 5px 10px; margin: 8px 0; font-size: 13.5px; align-items: center; }
+  .sheet .scale i { font-style: normal; font-weight: 800; padding: 1px 8px; border-radius: 5px; text-align: center; background: var(--btn); border: 1px solid var(--line); white-space: nowrap; }
+
+  /* ------------------------------------------------- Téléphone (portrait) */
+  @media (max-width: 560px) {
+    main { padding-top: 12px; }                   /* place pour la bulle de l'adversaire */
+    #opponents { display: flex; padding: 0 6px; }
+    #opponents .player, #me { width: auto; padding: 5px 9px 7px; }
+    #opponents .player { flex: 1; }
+    #me { margin: 0 6px; }
+    /* Le nom et les PV restent sur une ligne (le gabarit les empile sur téléphone). */
+    #opponents .player .name { flex-wrap: nowrap; margin: 0; }
+    #opponents .player .name .tag { order: 0; flex-basis: auto; }
+    .row { margin-bottom: 5px; gap: 6px; }
+    .marks { font-size: 10.5px; gap: 4px; }
+    .marks span { padding: 0 5px; }
+    .bubble { font-size: 9.5px; top: -9px; right: 4px; padding: 0 5px; }
+    #table { padding: 0 6px; }
+    #field { border-radius: 8px; }
+    #wind { font-size: 12px; top: 6px; }
+    #actions .step { flex: 0 0 50px; }
+    #actions .arm, #actions .fire { min-width: 0; }
+    /* L'angle et la force passent sur une deuxième ligne, sous le pouce. */
+    #aim { order: 5; flex-basis: 100%; justify-content: center; gap: 12px; }
+    #actions .knob button { flex: none; width: 42px; height: 36px; padding: 0; }
+    .knob span { min-width: 64px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .delta { animation: none; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>ARTILLERIE</h1>
+  <span class="meta" id="roundInfo">Manche 1</span>
+  <span class="spacer"></span>
+  <button id="btnRules">Règles</button>
+  <button id="btnNew">Nouvelle partie</button>
+</header>
+
+<main>
+  <div id="opponents"></div>
+  <div id="table">
+    <canvas id="field"></canvas>
+    <div id="wind"></div>
+  </div>
+  <div id="status"></div>
+  <div id="log"></div>
+  <div id="actions">
+    <button class="step" id="btnLeft" aria-label="Rouler vers la gauche">◀</button>
+    <button class="step" id="btnRight" aria-label="Rouler vers la droite">▶</button>
+    <button class="arm" id="btnArm">Obus</button>
+    <div id="aim">
+      <div class="knob">
+        <button id="angDown" aria-label="Baisser le canon">−</button>
+        <span><small>Angle</small><b id="angVal">45°</b></span>
+        <button id="angUp" aria-label="Lever le canon">+</button>
+      </div>
+      <div class="knob">
+        <button id="powDown" aria-label="Moins fort">−</button>
+        <span><small>Force</small><b id="powVal">60</b></span>
+        <button id="powUp" aria-label="Plus fort">+</button>
+      </div>
+    </div>
+    <button class="fire" id="btnFire">Feu !</button>
+  </div>
+  <div id="me">
+    <div class="row">
+      <div class="name"><span>Toi</span><span class="tag" id="myTag"></span><span class="delta" id="myDelta" hidden></span></div>
+      <div class="marks" id="myMarks"></div>
+    </div>
+    <div class="meter" id="myMeter"><i></i></div>
+  </div>
+</main>
+
+<!-- Écran de démarrage -->
+<div class="overlay" id="startOverlay">
+  <div class="sheet">
+    <h2>Artillerie</h2>
+    <p>Deux chars, un relief qui se creuse sous les obus. Règle l'angle et la force, tiens compte
+       du vent, et <b>détruis le char d'en face</b> avant qu'il ne te détruise. Partie en
+       <b>3 manches gagnantes</b>.</p>
+    <p>Tu joues contre <b>un adversaire</b> géré par l'ordinateur.</p>
+    <p class="hint">Glisse sur le terrain pour viser, puis « Feu ! » ; le détail est dans les règles.</p>
+    <div class="actions">
+      <button class="primary" id="btnStart">Commencer</button>
+      <button id="btnRules2">Voir les règles</button>
+    </div>
+  </div>
+</div>
+
+<!-- Règles -->
+<div class="overlay" id="rulesOverlay" hidden>
+  <div class="sheet">
+    <h2>Règles</h2>
+    <p>Deux chars de <b>100 PV</b> (points de vie), chacun dans son tiers du terrain, tirent à tour
+       de rôle. Un char à 0 PV est détruit : l'autre gagne la manche. La partie se joue en
+       <b>3 manches gagnantes</b>, chacune sur un nouveau relief avec un nouveau vent ; celui qui
+       tire en premier alterne d'une manche à l'autre, et tu commences la première.</p>
+    <h3>Ton tour</h3>
+    <ul>
+      <li>D'abord, si tu veux, tu <b>roules</b> (◀ ▶) : 25 m par appui, tant qu'il te reste du
+          carburant — 200 m par manche. Une pente trop raide ne se franchit pas.</li>
+      <li>Tu choisis ton arme et tu vises : <b>glisse sur le terrain dans la direction du tir</b>,
+          plus loin pour plus de force. Les boutons − et + corrigent l'angle et la force d'un cran ;
+          au clavier, les flèches, et Espace pour tirer.</li>
+      <li><b>Feu !</b> Le tir finit ton tour. La trace de ton dernier tir reste dessinée, celle de
+          l'adversaire aussi.</li>
+    </ul>
+    <h3>Le vent</h3>
+    <p>Affiché en haut du terrain, de 10 vers la gauche à 10 vers la droite, il pousse l'obus pendant
+       tout son vol. Il <b>dérive un peu après chaque tir</b>, de 2 crans au plus.</p>
+    <h3>Les armes</h3>
+    <div class="scale">
+      <i>Obus</i><span>sans limite : jusqu'à <b>30 PV</b>.</span>
+      <i>Gros obus</i><span>2 par manche : jusqu'à <b>55 PV</b>, et un gros cratère.</span>
+      <i>Grappe</i><span>1 par manche : elle éclate au premier contact en <b>5 bombes</b> qui
+         s'éparpillent, jusqu'à 15 PV chacune.</span>
+    </div>
+    <p>Les dégâts sont pleins au centre de l'explosion et diminuent jusqu'à son bord. <b>On peut se
+       toucher soi-même</b>, en tirant trop près ou dans un mur.</p>
+    <h3>Le relief</h3>
+    <ul>
+      <li>Chaque explosion creuse un cratère, et la terre au-dessus s'effondre : il n'y a jamais de
+          terre suspendue.</li>
+      <li>Un char qui perd le sol sous lui <b>tombe</b> : au-delà de 6 m de chute, il perd 0,4 PV par
+          mètre (2 PV pour 11 m, 16 pour 46 m). Creuser sous l'adversaire est une vraie tactique.</li>
+      <li>Un obus qui sort du terrain par un côté est perdu ; par le haut, il continue, et une flèche
+          montre où il est.</li>
+    </ul>
+    <h3>L'ordinateur</h3>
+    <p>Il calcule, mais il se trompe d'abord et corrige d'après ses impacts, et sa main tremble un
+       peu. Quand tu roules, sa visée se brouille ; quand il roule, il perd ses repères. Il garde ses
+       gros obus pour quand il est réglé, et quand un de tes tirs tombe à moins de 60 m de lui, il
+       roule pour se mettre à l'abri — tant qu'il a du carburant.</p>
+    <p class="hint">Si un même tir détruit les deux chars, la manche est nulle et se rejoue. Garde-fou :
+       une manche qui atteint 80 tirs est nulle aussi — ça n'arrive pas en pratique.</p>
+    <div class="actions"><button class="primary" id="btnCloseRules">Fermer</button></div>
+  </div>
+</div>
+
+<!-- Fin de manche, fin de partie -->
+<div class="overlay" id="scoreOverlay" hidden>
+  <div class="sheet">
+    <h2 id="scoreTitle">Fin de la manche</h2>
+    <div id="scoreBody"></div>
+    <div class="actions">
+      <button class="primary" id="btnNext">Manche suivante</button>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+/* =========================================================================
+   Artillerie — deux chars sur un relief qui se creuse. Un humain contre un
+   adversaire géré par l'ordinateur.
+
+   Un genre plus qu'un jeu : ces règles sont celles de la maison. Chacun tire à
+   son tour, après avoir roulé s'il le veut ; l'obus suit la pesanteur et le
+   vent, qui dérive après chaque tir. Une explosion creuse un cratère, blesse
+   ce qui est près d'elle (soi compris), et un char qui perd le sol tombe.
+   0 PV : char détruit, manche perdue. 3 manches gagnantes.
+
+   Le monde est en unités fixes — un terrain de W de large, y vers le haut —,
+   l'écran n'est qu'une vue : la simulation ne connaît pas les pixels. Un tir
+   est calculé d'avance, en entier (simulate : trajectoires, explosions), puis
+   rejoué à l'écran ; l'ordinateur vise avec la même simulation.
+   ========================================================================= */
+
+const W = 1000;                  // largeur du terrain ; 1 unité = 1 m dans les textes
+const VIEW_MIN = 500;            // hauteur de monde toujours visible (les collines culminent sous 460)
+const FLOOR = 6;                 // la roche : on ne creuse pas plus bas
+const G = 400;                   // pesanteur, en unités/s²
+const VMAX = 760;                // vitesse de sortie à la force 100
+const WIND_MAX = 10;             // le vent va de −10 (vers la gauche) à +10
+const WIND_ACC = 6;              // accélération horizontale par cran de vent
+const DT = 1 / 120;              // pas de la simulation, en secondes
+const T_MAX = 25;                // un obus encore en vol après 25 s est perdu
+const TANK_R = 15;               // rayon de collision d'un char, centré TANK_H au-dessus du sol
+const TANK_H = 10;               // hauteur du pivot du canon
+const BARREL = 20;               // longueur du canon, depuis le pivot
+const EDGE = 20;                 // un char ne roule pas plus près du bord
+const START_HP = 100;
+const FUEL = 200;                // carburant d'une manche, en mètres roulés
+const STEP = 25;                 // un appui sur « rouler »
+const MAX_SLOPE = 1.2;           // dénivelé par mètre au-delà duquel un char ne passe pas
+const CRATER_DEPTH = 0.55;       // profondeur d'un cratère au centre, en part de son rayon
+const FALL_FREE = 6;             // une chute plus courte ne coûte rien
+const FALL_DMG = 0.4;            // PV par mètre de chute au-delà
+const WINS = 3;                  // manches gagnantes
+const SHOT_CAP = 80;             // garde-fou : une manche aussi longue est nulle (jamais atteint au banc)
+
+/* Les armes. Une explosion : son cratère (rayon), son rayon de dégâts, ses
+   dégâts au centre. La grappe éclate au premier contact en cinq bombes,
+   lancées toujours de la même façon (vitesses horizontale et verticale). */
+const WEAPONS = {
+  obus:   { name: "obus", label: "Obus", short: "Obus", count: Infinity, crater: 30, radius: 44, max: 30 },
+  gros:   { name: "gros obus", label: "Gros obus", short: "Gros", count: 2, crater: 56, radius: 72, max: 55 },
+  grappe: { name: "grappe", label: "Grappe", short: "Grappe", count: 1,
+            bombs: [[-140, 170], [-70, 215], [0, 245], [70, 215], [140, 170]] },
+};
+const BOMB = { crater: 20, radius: 30, max: 15 };
+const ARMS = ["obus", "gros", "grappe"];
+const AI_NAME = "Nora";
+
+const THINK_MS = 700;            // avant que l'ordinateur agisse
+const DRIVE_MS = 16;             // par mètre roulé : 25 m en 0,4 s
+const AIM_MS = 900;              // le canon de l'ordinateur pivote jusqu'à sa visée
+const SHOW_MS = 900;             // sa visée affichée, arme comprise, avant le tir
+const TIME_SCALE = 1.5;          // la simulation à l'écran, une fois et demie plus vite que nature
+const BOOM_MS = 650;             // l'explosion, avant que les chars retombent
+const FALL_MS = 450;             // la chute d'un char
+const RESULT_MS = 1700;          // le résultat d'un tir, les PV perdus sur les panneaux
+const END_MS = 2000;             // la fin de la manche à l'écran, avant la feuille
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const rad = (a) => a * Math.PI / 180;
+
+/* ------------------------------------------------------------------- État */
+const S = {
+  players: [],        // { name, ai, policy, x, y, hp, fuel, arms, angle, power, face, weapon, wins, dealt, shots,
+                      //   trace (trajectoires du dernier tir), last (sa bulle), err (l'œil de l'ordinateur), since,
+                      //   drive / fall / swing (animations en cours) }
+  ground: null,       // Float32Array(W + 1) : la hauteur du sol à chaque mètre
+  wind: 0,            // −10 … 10
+  current: 0,         // le siège qui joue
+  starter: 0,         // qui a tiré en premier dans cette manche
+  round: 0,           // manches jouées, nulles comprises
+  shots: 0,           // tirs de la manche
+  history: [],        // les tirs de la manche : { seat, from, at, angle, power, weapon, wind, land, beyond, near, taken }
+  flight: null,       // le tir en vol : { sim, start }
+  booms: [],          // explosions à l'écran : { x, y, r, start }
+  floats: [],         // PV perdus écrits sur le terrain : { x, y, text, start }
+  taken: [0, 0],      // PV perdus par chacun au tir en cours (explosions et chute)
+  verdict: "",        // le résultat du tir, pour le statut
+  plan: null,         // ce que l'ordinateur montre : { kind: "move", dir } | { kind: "aim" }
+  phase: "idle",      // idle | aim (ton tour) | ai | move | fly | boom | result | over
+  winner: -1,         // la manche finie : son gagnant, -1 si elle est nulle
+  nul: null,          // pourquoi elle est nulle : "both" (les deux chars détruits) | "cap"
+  games: 0,
+  logs: [],
+  busy: false,        // l'ordinateur joue, ou un tir se déroule : l'humain attend
+  epoch: 0,           // change à chaque manche : un tour en vol d'une manche passée s'arrête
+};
+
+const el = (id) => document.getElementById(id);
+const cur = () => S.players[S.current];
+const foeOf = (seat) => S.players[1 - seat];
+
+function log(msg) {
+  S.logs.push(msg);
+  if (S.logs.length > 3) S.logs.shift();
+}
+
+/* Tutoie l'humain, troisième personne pour l'adversaire — jamais il/elle. */
+const says = (p, second, third) => (p.ai ? `${p.name} ${third}` : `Tu ${second}`);
+const who = (p, second, third) => (p.ai ? `<b>${p.name}</b> ${third}` : `Tu ${second}`);
+
+/* ================================================================ PHYSIQUE */
+
+/* La hauteur du sol en x, entre deux mètres. */
+function heightAt(gr, x) {
+  if (x <= 0) return gr[0];
+  if (x >= W) return gr[W];
+  const i = Math.floor(x), f = x - i;
+  return gr[i] + (gr[i + 1] - gr[i]) * f;
+}
+
+/* Un cratère de rayon r centré en (cx, cy) : une lentille dont la demi-hauteur
+   est CRATER_DEPTH × r au centre et nulle au bord. Ce qu'elle recouvre de
+   terre disparaît, et la terre au-dessus retombe d'autant : le sol ne fait que
+   baisser, jamais sous la roche. Les bords en pente douce (au plus 2 ×
+   CRATER_DEPTH sur sol plat) : un char sort d'un cratère en roulant. */
+function dig(gr, cx, cy, r) {
+  const a = Math.max(0, Math.ceil(cx - r)), b = Math.min(W, Math.floor(cx + r));
+  for (let x = a; x <= b; x++) {
+    const u = (x - cx) / r;
+    const s = CRATER_DEPTH * r * (1 - u * u);
+    const h = gr[x];
+    const gone = Math.min(h, cy + s) - Math.max(cy - s, FLOOR);
+    if (gone > 0) gr[x] = h - gone;
+  }
+}
+
+/* Ce qu'une explosion ôte à un char posé en (x, y) : plein au contact, puis
+   décroissant jusqu'au bord de son rayon. */
+function blastDamage(b, x, y) {
+  const d = Math.hypot(b.x - x, b.y - (y + TANK_H)) - TANK_R;
+  if (d <= 0) return b.max;
+  if (d >= b.radius) return 0;
+  return Math.round(b.max * (1 - d / b.radius));
+}
+
+const fallDamage = (f) => (f > FALL_FREE ? Math.round((f - FALL_FREE) * FALL_DMG) : 0);
+
+/* Un projectile parti de (x, y) à la vitesse (vx, vy), poussé par le vent
+   (ax) : sa course jusqu'au premier contact — le sol, un char — ou jusqu'à sa
+   sortie par un côté. Le char `skip` est ignoré tant que le projectile n'en est
+   pas sorti (celui qui tire, ou celui sur qui une grappe éclate). Avec
+   `trace`, les positions sont gardées, une par pas, pour l'écran. Renvoie
+   { pts, t0, t, hit (-1 le sol, i un char, null perdu), x, y }. */
+function fly(gr, tanks, x, y, vx, vy, ax, skip, t0, trace) {
+  const pts = trace ? [x, y] : null;
+  let out = skip < 0;
+  for (let k = 1, n = Math.ceil(T_MAX / DT); k <= n; k++) {
+    vx += ax * DT;
+    vy -= G * DT;
+    x += vx * DT;
+    y += vy * DT;
+    if (trace) pts.push(x, y);
+    const t = k * DT;
+    if (x < 0 || x > W) return { pts, t0, t, hit: null, x, y };
+    for (let i = 0; i < tanks.length; i++) {
+      const q = tanks[i], dx = x - q.x, dy = y - (q.y + TANK_H), d2 = dx * dx + dy * dy;
+      if (i === skip && !out) { if (d2 > (TANK_R + 2) ** 2) out = true; continue; }
+      if (d2 <= TANK_R * TANK_R) return { pts, t0, t, hit: i, x, y };
+    }
+    const h = heightAt(gr, x);
+    if (y <= h) {
+      if (trace) pts[pts.length - 1] = h;
+      return { pts, t0, t, hit: -1, x, y: h };
+    }
+  }
+  return { pts, t0, t: T_MAX, hit: null, x, y };
+}
+
+/* Un tir entier, calculé d'avance sans rien changer : le siège qui tire,
+   l'angle (0 à droite, 90 en haut, 180 à gauche), la force (0 à 100), l'arme
+   et le vent. Renvoie ses trajectoires (la première est l'obus) et ses
+   explosions dans l'ordre où elles arrivent : { flights, blasts, end }. */
+function simulate(seat, angle, power, weapon, wind, gr = S.ground, tanks = S.players, trace = true) {
+  const p = tanks[seat], a = rad(angle), v = power / 100 * VMAX, ax = wind * WIND_ACC;
+  const x0 = p.x + Math.cos(a) * BARREL, y0 = p.y + TANK_H + Math.sin(a) * BARREL;
+  const w = WEAPONS[weapon];
+  // Le bout du canon dans la terre (un char au fond d'un trou, canon bas) : l'obus éclate aussitôt.
+  const main = y0 <= heightAt(gr, x0)
+    ? { pts: trace ? [x0, y0] : null, t0: 0, t: 0, hit: -1, x: x0, y: y0 }
+    : fly(gr, tanks, x0, y0, v * Math.cos(a), v * Math.sin(a), ax, seat, 0, trace);
+  const flights = [main], blasts = [];
+  if (main.hit !== null) {
+    if (w.bombs) {
+      for (const [bvx, bvy] of w.bombs) {
+        const b = fly(gr, tanks, main.x, main.y + 2, bvx, bvy, ax, main.hit >= 0 ? main.hit : -1, main.t, trace);
+        flights.push(b);
+        if (b.hit !== null) blasts.push({ x: b.x, y: b.y, t: main.t + b.t, ...BOMB });
+      }
+    } else {
+      blasts.push({ x: main.x, y: main.y, t: main.t, crater: w.crater, radius: w.radius, max: w.max });
+    }
+  }
+  blasts.sort((u, v2) => u.t - v2.t);
+  const end = Math.max(...flights.map((f) => f.t0 + f.t));
+  return { seat, angle, power, weapon, wind, flights, blasts, end };
+}
+
+/* Ce que donnerait un tir simulé, sur une copie du terrain : les PV que chaque
+   char perd par les explosions (à sa place d'avant la chute), puis par sa
+   chute. Le moteur applique exactement la même chose, explosion par explosion,
+   pour l'écran. */
+function outcome(sim, gr = S.ground, tanks = S.players) {
+  const g2 = Float32Array.from(gr);
+  const dmg = tanks.map(() => 0);
+  for (const b of sim.blasts) {
+    tanks.forEach((q, i) => { dmg[i] += blastDamage(b, q.x, q.y); });
+    dig(g2, b.x, b.y, b.crater);
+  }
+  const fall = tanks.map((q) => fallDamage(q.y - heightAt(g2, q.x)));
+  return { dmg, fall, ground: g2 };
+}
+
+/* ---------------------------------------------------------------- Le relief */
+/* Des collines : quatre ondulations de hauteurs et de phases tirées au
+   hasard, parfois une bosse au milieu, entre 40 et 460. Puis un replat sous
+   chaque char, raccordé en pente douce. */
+function makeGround(xs) {
+  const gr = new Float32Array(W + 1);
+  const base = 150 + Math.random() * 110;
+  const waves = [[90, 1], [50, 2.3], [24, 5.1], [9, 11]].map(([a, f]) => ({
+    a: a * (0.5 + Math.random()), f: f * (0.7 + 0.6 * Math.random()) * Math.PI / W, ph: Math.random() * 2 * Math.PI,
+  }));
+  const hill = Math.random() < 0.6 ? 60 + Math.random() * 140 : 0;
+  for (let x = 0; x <= W; x++) {
+    let y = base + hill * Math.exp(-(((x - W / 2) / 140) ** 2));
+    for (const w of waves) y += w.a * Math.sin(w.f * x + w.ph);
+    gr[x] = clamp(y, 40, 460);
+  }
+  for (const x0 of xs) {
+    let sum = 0;
+    for (let x = x0 - 18; x <= x0 + 18; x++) sum += gr[x];
+    const pad = sum / 37;
+    for (let x = x0 - 30; x <= x0 + 30; x++) {
+      const k = clamp((30 - Math.abs(x - x0)) / 12, 0, 1);
+      gr[x] = gr[x] * (1 - k) + pad * k;
+    }
+  }
+  return gr;
+}
+
+/* ================================================================== PARTIE */
+
+function newGame(nPlayers = PLAYERS) {
+  const mk = (name, ai) => ({ name, ai, policy: ai ? "sharp" : undefined, wins: 0, dealtTotal: 0 });
+  S.players = [mk("Toi", false)];
+  for (let i = 1; i < nPlayers; i++) S.players.push(mk(AI_NAME, true));
+  S.games++;
+  S.round = 0;
+  S.logs = [];
+  buildBoard();
+  startRound();
+}
+
+/* Une manche : un nouveau relief, un nouveau vent, les chars remis à neuf.
+   Celui qui tire en premier alterne : le siège 0 à la première manche. */
+function startRound() {
+  S.epoch++;
+  S.round++;
+  S.phase = "idle";            // un "over" hérité bloquerait beginTurn()
+  S.busy = false;
+  const xs = [70 + Math.round(Math.random() * 190), 740 + Math.round(Math.random() * 190)];
+  S.ground = makeGround(xs);
+  S.wind = Math.round((Math.random() * 2 - 1) * 6);
+  S.players.forEach((p, i) => {
+    Object.assign(p, {
+      x: xs[i], y: heightAt(S.ground, xs[i]), hp: START_HP, fuel: FUEL,
+      arms: { gros: WEAPONS.gros.count, grappe: WEAPONS.grappe.count }, weapon: "obus",
+      angle: i === 0 ? 45 : 135, power: 60, face: i === 0 ? 1 : -1,
+      dealt: 0, shots: 0, trace: null, last: null, drive: null, fall: null, swing: null,
+    });
+    resetEye(p);
+  });
+  S.history = [];
+  S.flight = null;
+  S.booms = [];
+  S.floats = [];
+  S.taken = [0, 0];
+  S.verdict = "";
+  S.plan = null;
+  S.winner = -1;
+  S.nul = null;
+  S.shots = 0;
+  S.starter = (S.round - 1) % S.players.length;
+  S.current = S.starter;
+  beginTurn();
+}
+
+/* Le seul endroit où un tour commence. */
+function beginTurn() {
+  if (S.phase === "over") return;
+  const p = cur();
+  S.taken = [0, 0];
+  S.plan = null;
+  S.flight = null;
+  S.phase = p.ai ? "ai" : "aim";
+  S.busy = p.ai;
+  render();
+  if (p.ai) aiTurn();
+}
+
+/* ------------------------------------------------------------------ Rouler */
+/* Jusqu'où le char peut rouler dans la direction dir (±1) d'un appui : au plus
+   STEP mètres et ce qui reste de carburant, sans pente trop raide d'un mètre au
+   suivant, ni trop près du bord ou de l'autre char. */
+function reach(seat, dir) {
+  const p = S.players[seat], q = foeOf(seat);
+  const max = Math.min(STEP, Math.floor(p.fuel));
+  let x = p.x, d = 0;
+  while (d < max) {
+    const nx = x + dir;
+    if (nx < EDGE || nx > W - EDGE || Math.abs(nx - q.x) < 2 * TANK_R + 10) break;
+    if (Math.abs(S.ground[nx] - S.ground[x]) > MAX_SLOPE) break;
+    x = nx;
+    d++;
+  }
+  return d;
+}
+
+const canDrive = (seat, dir) => S.current === seat && (S.phase === "aim" || S.phase === "ai")
+                             && (dir === 1 || dir === -1) && reach(seat, dir) >= 1;
+
+/* Roule d'un appui, à l'écran (S.phase "move"). Celui qui roule perd ses
+   repères ; la visée de l'autre se brouille. Renvoie false si rien n'a bougé,
+   ou si la manche a changé entre-temps. */
+async function drive(seat, dir) {
+  if (!canDrive(seat, dir)) return false;
+  const p = S.players[seat], epoch = S.epoch;
+  const d = reach(seat, dir), from = p.x, to = from + dir * d;
+  S.phase = "move";
+  S.busy = true;
+  S.plan = { kind: "move", dir };
+  p.drive = { from, to, start: now(), dur: d * DRIVE_MS };
+  render();
+  await sleep(d * DRIVE_MS);
+  if (epoch !== S.epoch) return false;
+  p.drive = null;
+  p.x = to;
+  p.y = heightAt(S.ground, to);
+  p.fuel -= d;
+  movedEye(seat);
+  log(`${says(p, "roules", "roule")} de ${d} m vers la ${dir < 0 ? "gauche" : "droite"}.`);
+  return true;
+}
+
+/* ------------------------------------------------------------------- Tirer */
+const canFire = (seat) => S.current === seat && (S.phase === "aim" || S.phase === "ai")
+                       && (S.players[seat].weapon === "obus" || S.players[seat].arms[S.players[seat].weapon] > 0);
+
+/* Le tir de `seat`, avec son angle, sa force et son arme du moment : calculé
+   d'un bloc, puis joué à l'écran — le vol, chaque explosion à son heure (son
+   cratère, ses dégâts), la chute des chars, le résultat. Le vent dérive
+   ensuite, et la main passe. */
+async function fire(seat) {
+  if (!canFire(seat)) return false;
+  const p = S.players[seat], q = foeOf(seat), epoch = S.epoch;
+  const gone = () => epoch !== S.epoch;
+  const sim = simulate(seat, p.angle, p.power, p.weapon, S.wind);
+  const fall = [0, 0];
+  if (p.weapon !== "obus") p.arms[p.weapon]--;
+  p.shots++;
+  learnEye(seat);
+  S.phase = "fly";
+  S.busy = true;
+  S.plan = null;
+  S.taken = [0, 0];
+  S.flight = { sim, start: now() };
+  render();
+  let at = 0;
+  for (const b of sim.blasts) {
+    await sleep((b.t - at) * 1000 / TIME_SCALE);
+    if (gone()) return false;
+    at = b.t;
+    applyBlast(b);
+    render();
+  }
+  if (!sim.blasts.length) {
+    await sleep(sim.end * 1000 / TIME_SCALE);
+    if (gone()) return false;
+  }
+  S.phase = "boom";
+  render();
+  await sleep(BOOM_MS);
+  if (gone()) return false;
+  S.flight = null;
+  p.trace = sim.flights;
+  // Les chars qui ont perdu le sol tombent.
+  let fell = false;
+  S.players.forEach((t, i) => {
+    const y = heightAt(S.ground, t.x), f = t.y - y;
+    if (f <= 1e-6) return;
+    const d = fallDamage(f);
+    t.fall = { from: t.y, to: y, start: now(), dur: FALL_MS };
+    t.y = y;
+    t.hp -= d;
+    S.taken[i] += d;
+    fall[i] = d;
+    if (d) S.floats.push({ x: t.x, y: t.y, text: `−${d}`, start: now() + FALL_MS });
+    fell = true;
+  });
+  if (fell) {
+    render();
+    await sleep(FALL_MS);
+    if (gone()) return false;
+    S.players.forEach((t) => { t.fall = null; });
+  }
+  // Le bilan : l'histoire du tir (publique), la bulle, le journal, le statut.
+  const main = sim.flights[0], dir = q.x > p.x ? 1 : -1;
+  const h = {
+    seat, from: p.x, at: q.x, angle: p.angle, power: p.power, weapon: p.weapon, wind: S.wind,
+    land: main.hit === null ? null : main.x,
+    beyond: main.hit === null && (main.x - p.x) * dir > 0,
+    near: Math.min(Infinity, ...sim.blasts.map((b) => Math.hypot(b.x - q.x, b.y - (q.y + TANK_H)))),
+    taken: S.taken.slice(), fall: fall.slice(),
+  };
+  S.history.push(h);
+  p.dealt += S.taken[1 - seat];
+  p.dealtTotal += S.taken[1 - seat];
+  p.last = h;
+  S.verdict = verdict(h);
+  log(`${says(p, "tires", "tire")} ${article(p.weapon)} : ${plain(S.verdict)}`);
+  recordShot(h);
+  if (p.weapon !== "obus" && p.arms[p.weapon] <= 0) p.weapon = "obus";
+  S.phase = "result";
+  render();
+  await sleep(RESULT_MS);
+  if (gone()) return false;
+  afterShot();
+  return true;
+}
+
+/* Une explosion, à son heure : ses dégâts sur les deux chars, son cratère. */
+function applyBlast(b) {
+  S.players.forEach((t, i) => {
+    const d = blastDamage(b, t.x, t.y);
+    if (!d) return;
+    t.hp -= d;
+    S.taken[i] += d;
+    S.floats.push({ x: t.x, y: t.y, text: `−${d}`, start: now() });
+  });
+  dig(S.ground, b.x, b.y, b.crater);
+  S.booms.push({ x: b.x, y: b.y, r: b.radius, start: now() });
+}
+
+/* Déclarée en `function` : les tests et le banc d'essai la remplacent pour
+   relever chaque tir. */
+function recordShot() {}
+
+/* Après un tir : un char détruit finit la manche (les deux : elle est nulle) ;
+   sinon le vent dérive et la main passe. */
+function afterShot() {
+  const dead = S.players.map((t) => t.hp <= 0);
+  if (dead[0] && dead[1]) return endRound(-1, "both");
+  if (dead[0] || dead[1]) return endRound(dead[0] ? 1 : 0);
+  S.wind = drift(S.wind);
+  S.shots++;
+  if (S.shots >= SHOT_CAP) return endRound(-1, "cap");
+  S.current = 1 - S.current;
+  beginTurn();
+}
+
+/* La dérive du vent après un tir : de −2 à +2 crans, le plus souvent 0 ou 1. */
+function drift(w) {
+  const r = Math.random();
+  const d = r < 0.1 ? -2 : r < 0.35 ? -1 : r < 0.65 ? 0 : r < 0.9 ? 1 : 2;
+  return clamp(w + d, -WIND_MAX, WIND_MAX);
+}
+
+/* ------------------------------------------------------------ Fin de manche */
+function endRound(winner, why = null) {
+  S.phase = "over";
+  S.winner = winner;
+  S.nul = winner < 0 ? why : null;
+  S.busy = false;
+  S.plan = null;
+  if (winner >= 0) S.players[winner].wins++;
+  const epoch = S.epoch;
+  render();
+  sleep(END_MS).then(() => { if (epoch === S.epoch && S.phase === "over") showScores(); });
+}
+
+/* Le vainqueur de la partie, une fois WINS manches gagnées ; -1 avant. */
+const champion = () => S.players.findIndex((p) => p.wins >= WINS);
+
+function showScores() {
+  const champ = champion();
+  let html = "<table><thead><tr><th>Joueur</th><th>Manches</th><th>Dégâts</th><th>Tirs</th></tr></thead><tbody>";
+  S.players.forEach((p, i) => {
+    const win = champ >= 0 ? i === champ : i === S.winner;
+    html += `<tr${win ? ' class="win"' : ""}><td>${p.name}${champ === i ? " 🏆" : ""}</td><td>${p.wins}</td>`
+          + `<td>${champ >= 0 ? p.dealtTotal : p.dealt}</td><td>${p.shots}</td></tr>`;
+  });
+  html += "</tbody></table>";
+  const w = S.players[S.winner], score = `${S.players[0].wins} à ${S.players[1].wins}`;
+  const nul = S.nul === "cap" ? `${SHOT_CAP} tirs sans vainqueur : la manche est nulle, elle se rejoue.`
+            : "Les deux chars sont détruits : la manche est nulle, elle se rejoue.";
+  html += `<p class="next-round">${!w ? nul
+        : champ >= 0 ? (w.ai ? `🏆 <b>${w.name}</b> remporte la partie, ${score}.` : `🏆 <b>Tu remportes la partie</b>, ${score} !`)
+        : (w.ai ? `<b>${w.name}</b> gagne la manche : ${score}.` : `<b>Tu gagnes la manche</b> : ${score}.`)}`
+        + `${champ < 0 ? ` La partie se joue en ${WINS} manches gagnantes.` : ""}${champ >= 0 ? " Les dégâts sont ceux de toute la partie." : ""}</p>`;
+  el("scoreBody").innerHTML = html;
+  el("scoreTitle").textContent = champ >= 0 ? "Fin de la partie" : `Manche ${S.round}`;
+  el("btnNext").textContent = champ >= 0 ? "Rejouer" : w ? "Manche suivante" : "Rejouer la manche";
+  if (champ >= 0) el("btnNext").dataset.over = "1";
+  else delete el("btnNext").dataset.over;
+  el("scoreOverlay").hidden = false;
+}
+
+/* ================================================== L'ŒIL DE L'ORDINATEUR */
+/* Une politique calcule le tir qu'elle veut ; sa main ne le donne pas tout à
+   fait. L'œil (p.err) est une erreur de jugement, en degrés et en part de la
+   force, tirée au début d'un engagement et réduite après chaque tir
+   (AI.learn) : elle corrige d'après son impact. Rouler la redessine en entier
+   (plus de repères) ; l'adversaire qui roule la brouille d'autant (AI.moved).
+   La main (AI.hand…) tremble à chaque tir. Ces tirages sont faits ici, par le
+   moteur : une politique ne tire aucun hasard et ne lit pas p.err. */
+
+/* Déclarée en `function` : les tests la remplacent pour supprimer le hasard. */
+function jitter() {
+  let u = 0;
+  while (!u) u = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * Math.random());
+}
+
+/* Une erreur de premier tir, et plus aucun tir depuis. Déclarée en
+   `function` : le banc d'essai la règle par politique. */
+function resetEye(p) {
+  p.err = { a: jitter() * AI.eyeAngle, p: jitter() * AI.eyePower };
+  p.since = 0;
+}
+
+const hasEye = (p) => p.ai && (POLICIES[p.policy] || sharpPolicy).eye;
+
+function learnEye(seat) {
+  const p = S.players[seat];
+  if (!p.ai) return;
+  p.err.a *= AI.learn;
+  p.err.p *= AI.learn;
+  p.since++;
+}
+
+function movedEye(seat) {
+  const p = S.players[seat], q = foeOf(seat);
+  if (p.ai) resetEye(p);
+  if (q.ai) {
+    q.err.a += jitter() * AI.eyeAngle * AI.moved;
+    q.err.p += jitter() * AI.eyePower * AI.moved;
+    q.since = Math.min(q.since, 1);
+  }
+}
+
+/* Le tir voulu par la politique, tel que la main de l'ordinateur le donne. */
+function handOf(p, plan) {
+  let angle = plan.angle, power = plan.power;
+  if (hasEye(p)) { angle += p.err.a; power *= 1 + p.err.p; }
+  angle += jitter() * AI.handAngle;
+  power *= 1 + jitter() * AI.handPower;
+  return { angle: clamp(angle, 0, 180), power: clamp(power, 1, 100) };
+}
+
+/* ============================================================ ORDINATEUR */
+
+/* Le tour d'un siège tenu par l'ordinateur, chaque étape à l'écran : il
+   réfléchit, roule s'il le décide (un appui à la fois), puis son canon pivote
+   jusqu'à sa visée, montrée avec l'arme avant le tir. */
+async function aiTurn() {
+  const epoch = S.epoch, seat = S.current, p = S.players[seat];
+  const gone = () => epoch !== S.epoch || S.current !== seat || S.phase === "over";
+  S.phase = "ai";
+  S.busy = true;
+  render();
+  await sleep(THINK_MS);
+  if (gone()) return;
+  const steps = decideMove(seat);
+  for (let i = 0; i < Math.abs(steps); i++) {
+    S.phase = "ai";
+    if (!(await drive(seat, Math.sign(steps))) || gone()) break;
+  }
+  if (gone()) return;
+  S.phase = "ai";
+  const plan = decideShot(seat), hand = handOf(p, plan);
+  p.swing = { from: p.angle, to: hand.angle, start: now(), dur: AIM_MS };
+  p.angle = hand.angle;
+  p.power = hand.power;
+  p.face = hand.angle < 90 ? 1 : hand.angle > 90 ? -1 : p.face;
+  p.weapon = plan.weapon;
+  S.plan = { kind: "aim" };
+  render();
+  await sleep(AIM_MS + SHOW_MS);
+  if (gone()) return;
+  p.swing = null;
+  fire(seat);
+}
+
+/* Les décisions d'un siège de l'ordinateur, vérifiées : un nombre d'appuis
+   pour rouler (signé), un tir permis. */
+function decideMove(seat) {
+  const p = S.players[seat];
+  const n = Math.round(Number(policyOf(p).move(p, seat)) || 0);
+  return clamp(n, -8, 8);
+}
+
+function decideShot(seat) {
+  const p = S.players[seat];
+  const d = policyOf(p).shot(p, seat) || {};
+  const ok = ARMS.includes(d.weapon) && (d.weapon === "obus" || p.arms[d.weapon] > 0);
+  const num = (v, lo, hi, dflt) => (Number.isFinite(v) ? clamp(v, lo, hi) : dflt);
+  return { weapon: ok ? d.weapon : "obus", angle: num(d.angle, 0, 180, p.angle), power: num(d.power, 1, 100, p.power) };
+}
+
+/* Deux politiques interchangeables. Chacune expose :
+     move(p, seat) -> appuis pour rouler avant de tirer (signé : − à gauche, 0 rien)
+     shot(p, seat) -> { weapon, angle, power }, le tir voulu
+     eye           -> true si sa main suit l'œil (voir plus haut)
+   Il n'y a rien de caché : relief, vent, PV, armes et tirs passés sont publics.
+   Une politique ne fait que décider — elle ne touche pas à l'état, ne tire
+   aucun hasard, et ne lit pas son propre p.err. */
+
+/* Déclarée en `function` : les tests la remplacent pour vérifier tout cela. */
+function policyOf(p) { return POLICIES[p.policy] || sharpPolicy; }
+
+/* ---------------------------------------------------------------------------
+   Politique simple : le tir au jugé, comme on encadre une cible. Elle ne roule
+   jamais et tire vers l'autre à 55° ; la première force vient de la portée sur
+   sol plat sans vent. Ensuite, parmi ses tirs depuis cette place sur le char à
+   sa place : la plus forte force tombée court et la plus faible tombée long ;
+   avec les deux, le milieu ; sinon la dernière force corrigée dans le rapport
+   des distances (de 20 % au plus), ou de 15 % pour un obus perdu. Un dernier
+   tir qui a touché se rejoue tel quel. Quand l'encadrement tient en moins d'un
+   cran sans toucher — le char se cache derrière une colline —, elle lobe à
+   72°. Le gros obus quand son dernier tir est tombé à moins de 50 m, jamais la
+   grappe. Les adversaires jouent toujours « sharp » ; celle-ci ne sert que de
+   référence au banc d'essai.
+   --------------------------------------------------------------------------- */
+const simplePolicy = {
+  eye: true,
+  move() { return 0; },
+  shot(p, seat) {
+    const q = foeOf(seat), dir = q.x > p.x ? 1 : -1, want = Math.abs(q.x - p.x);
+    const here = S.history.filter((h) => h.seat === seat && h.from === p.x && h.at === q.x);
+    const bracket = (shots) => {
+      let lo = null, hi = null;
+      for (const h of shots) {
+        const long = h.land === null ? h.beyond : (h.land - q.x) * dir > 0;
+        if (long) hi = hi === null ? h.power : Math.min(hi, h.power);
+        else lo = lo === null ? h.power : Math.max(lo, h.power);
+      }
+      return { lo, hi };
+    };
+    const low = here.filter((h) => elevOf(h.angle) < 63.5), b = bracket(low);
+    const stuck = b.lo !== null && b.hi !== null && b.hi - b.lo < 1 && !low.at(-1).taken[1 - seat];
+    const lob = stuck || here.some((h) => elevOf(h.angle) >= 63.5);
+    const elev = lob ? 72 : 55, shots = lob ? here.filter((h) => elevOf(h.angle) >= 63.5) : low;
+    const { lo, hi } = bracket(shots), last = shots.at(-1);
+    let power;
+    if (!last) power = 100 * Math.sqrt(G * want / Math.sin(rad(2 * elev))) / VMAX;
+    else if (last.taken[1 - seat] > 0) power = last.power;
+    else if (lo !== null && hi !== null && lo < hi) power = (lo + hi) / 2;
+    else if (last.land === null) power = last.power * (last.beyond ? 0.85 : 1.15);
+    else {
+      const got = (last.land - p.x) * dir;
+      power = last.power * clamp(got > 20 ? Math.sqrt(want / got) : 1.2, 0.8, 1.2);
+    }
+    const weapon = last && last.near <= 50 && p.arms.gros > 0 ? "gros" : "obus";
+    return { weapon, angle: dir > 0 ? elev : 180 - elev, power };
+  },
+};
+
+/* ---------------------------------------------------------------------------
+   Politique « redoutable ». Elle simule.
+   - Viser : pour chaque angle de 15° à 80°, la force qui pose l'obus sur le
+     char d'en face, trouvée par la simulation elle-même (un balayage puis une
+     dichotomie) ; puis l'angle le plus sûr, celui qui rapporte le plus en
+     moyenne sur neuf tirs décalés de ce que sa main et son œil peuvent faire
+     (OFFSETS × l'erreur attendue après `since` tirs) — dégâts et chute
+     comprises, les siens comptés contre elle (AI.self), une destruction en
+     bonus (AI.kill).
+   - L'arme : celle qui rapporte le plus sur ces neuf tirs, moins ce que vaut
+     la garder pour plus tard (AI.spend…).
+   - Rouler : quand le dernier tir de l'autre est tombé à moins de AI.dodge
+     mètres et qu'elle n'a pas bougé depuis, elle s'en éloigne de AI.steps
+     appuis — c'est perdre ses propres repères pour brouiller ceux de l'autre.
+   --------------------------------------------------------------------------- */
+const AI = {
+  // L'œil et la main : la difficulté, plus que la force.
+  eyePower: 0.2,     // erreur de jugement d'un premier tir, en part de la force (écart type)
+  eyeAngle: 3,       // … et en degrés
+  learn: 0.5,        // ce qui reste de l'erreur après chaque tir
+  moved: 0.6,        // l'adversaire roule : sa visée se brouille d'autant (part de l'erreur d'un premier tir)
+  handPower: 0.008,  // le tremblement de la main, à chaque tir
+  handAngle: 0.5,
+  // La stratégie.
+  self: 1.5,         // un PV perdu soi-même compte autant de PV ôtés à l'autre
+  kill: 30,          // détruire l'autre vaut ces PV-là de plus
+  death: 60,         // être détruit coûte autant
+  spendBig: 22,      // ce que vaut garder un gros obus pour plus tard, en PV (une fois réglé, il ôte 25 de plus qu'un obus)
+  spendCluster: 10,  // … et la grappe
+  dodge: 60,         // rouler quand le dernier tir de l'autre est tombé à moins de tant de mètres (0 : jamais)
+  steps: 2,          // de combien d'appuis
+};
+
+/* Neuf tirs décalés : le tir voulu, puis ±1 écart type de force, d'angle, et
+   les quatre diagonales. */
+const OFFSETS = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, -0.7], [0.7, -0.7], [-0.7, 0.7]];
+
+/* La force qui pose un obus tiré sous `angle` sur le char d'en face : un
+   balayage de la force, puis une dichotomie sur le signe de la distance entre
+   le point de chute et le char. null si aucune force n'y arrive. */
+function aimPower(seat, angle) {
+  const q = foeOf(seat), dir = q.x > S.players[seat].x ? 1 : -1;
+  const past = (P) => {
+    const f = simulate(seat, angle, P, "obus", S.wind, S.ground, S.players, false).flights[0];
+    return f.hit === 1 - seat ? 0 : (f.x - q.x) * dir;
+  };
+  let lo = null, hi = null, prev = 2;
+  if (past(2) >= 0) return null;
+  for (const P of [8, 14, 20, 26, 32, 38, 44, 50, 56, 62, 68, 74, 80, 86, 92, 98, 100]) {
+    const v = past(P);
+    if (v === 0) return P;
+    if (v > 0) { lo = prev; hi = P; break; }
+    prev = P;
+  }
+  if (hi === null) return null;
+  for (let k = 0; k < 10; k++) {
+    const m = (lo + hi) / 2, v = past(m);
+    if (v === 0) return m;
+    if (v < 0) lo = m; else hi = m;
+  }
+  return (lo + hi) / 2;
+}
+
+/* Ce que rapporte en moyenne un tir, sur les neuf décalages d'écarts types
+   (sp en part de la force, sa en degrés). */
+function expectShot(seat, angle, power, weapon, sp, sa) {
+  const p = S.players[seat], q = foeOf(seat);
+  let dq = 0, dp = 0, kill = 0, die = 0;
+  for (const [op, oa] of OFFSETS) {
+    const sim = simulate(seat, clamp(angle + oa * sa, 0, 180), clamp(power * (1 + op * sp), 1, 100), weapon, S.wind,
+                         S.ground, S.players, false);
+    const o = outcome(sim);
+    const tq = o.dmg[1 - seat] + o.fall[1 - seat], tp = o.dmg[seat] + o.fall[seat];
+    dq += Math.min(tq, q.hp);
+    dp += Math.min(tp, p.hp);
+    if (tq >= q.hp) kill++;
+    if (tp >= p.hp) die++;
+  }
+  return (dq + AI.kill * kill - AI.self * dp - AI.death * die) / OFFSETS.length;
+}
+
+const sharpPolicy = {
+  eye: true,
+  move(p, seat) {
+    if (AI.dodge <= 0 || p.fuel < 1) return 0;
+    const theirs = S.history.filter((h) => h.seat === 1 - seat).at(-1);
+    if (!theirs || theirs.at !== p.x || theirs.near > AI.dodge) return 0;
+    const away = theirs.land !== null && theirs.land < p.x ? 1 : -1;
+    for (const dir of [away, -away]) if (reach(seat, dir) >= STEP) return dir * AI.steps;
+    return 0;
+  },
+  shot(p, seat) {
+    const q = foeOf(seat), dir = q.x > p.x ? 1 : -1;
+    const sp = Math.hypot(AI.eyePower * AI.learn ** p.since, AI.handPower);
+    const sa = Math.hypot(AI.eyeAngle * AI.learn ** p.since, AI.handAngle);
+    let best = null;
+    const tryElev = (elev) => {
+      const angle = dir > 0 ? elev : 180 - elev;
+      const power = aimPower(seat, angle);
+      if (power === null) return;
+      const score = expectShot(seat, angle, power, "obus", sp, sa);
+      if (!best || score > best.score + 1e-9) best = { angle, power, elev, score };
+    };
+    for (let e = 15; e <= 80; e += 5) tryElev(e);
+    if (!best) return { weapon: "obus", angle: dir > 0 ? 45 : 135, power: 75 };
+    const e0 = best.elev;
+    tryElev(e0 - 2.5);
+    tryElev(e0 + 2.5);
+    let weapon = "obus", val = best.score;
+    for (const w of ["gros", "grappe"]) {
+      if (p.arms[w] <= 0) continue;
+      const v = expectShot(seat, best.angle, best.power, w, sp, sa) - (w === "gros" ? AI.spendBig : AI.spendCluster);
+      if (v > val + 1e-9) { val = v; weapon = w; }
+    }
+    return { weapon, angle: best.angle, power: best.power };
+  },
+};
+
+const POLICIES = { simple: simplePolicy, sharp: sharpPolicy };
+
+/* ================================================================= ENTRÉES */
+
+const myTurn = () => S.current === 0 && !S.players[0].ai && !S.busy && S.phase === "aim";
+const elevOf = (a) => (a <= 90 ? a : 180 - a);
+
+/* Viser : un angle de 0 à 180 et une force de 1 à 100, en crans entiers. */
+function setAim(angle, power) {
+  if (!myTurn()) return false;
+  const p = S.players[0];
+  p.angle = clamp(Math.round(angle), 0, 180);
+  p.power = clamp(Math.round(power), 1, 100);
+  if (p.angle !== 90) p.face = p.angle < 90 ? 1 : -1;
+  render();
+  return true;
+}
+
+/* − et + sur l'angle lèvent ou baissent le canon du côté où il regarde. */
+function onAngleClick(d) {
+  if (!myTurn()) return;
+  const p = S.players[0], e = clamp(elevOf(p.angle) + d, 0, 90);
+  setAim(p.face > 0 ? e : 180 - e, p.power);
+}
+
+function onPowerClick(d) {
+  if (!myTurn()) return;
+  setAim(S.players[0].angle, S.players[0].power + d);
+}
+
+/* L'arme suivante qui reste. */
+function onWeaponClick() {
+  if (!myTurn()) return;
+  const p = S.players[0];
+  for (let k = 1; k <= ARMS.length; k++) {
+    const w = ARMS[(ARMS.indexOf(p.weapon) + k) % ARMS.length];
+    if (w === "obus" || p.arms[w] > 0) { p.weapon = w; break; }
+  }
+  render();
+}
+
+function onDriveClick(dir) {
+  if (!myTurn() || !canDrive(0, dir)) return;
+  const epoch = S.epoch;
+  drive(0, dir).then(() => {
+    if (epoch !== S.epoch || S.phase !== "move") return;
+    S.phase = "aim";
+    S.busy = false;
+    S.plan = null;
+    render();
+  });
+}
+
+function onFireClick() {
+  if (!myTurn()) return;
+  fire(0);
+}
+
+/* Glisser sur le terrain vise : la direction du glisser est celle du tir, sa
+   longueur la force (pleine à PULL de la largeur ou de la hauteur du terrain,
+   la plus petite). Vers le bas, le canon reste à l'horizontale. */
+const DRAG_PX = 8;
+const PULL = 0.42;
+let press = null;                // { id, x, y } : le doigt ou la souris posé
+function onPointerDown(e) {
+  if (!myTurn()) return;
+  press = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  try { cv.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
+}
+function onPointerMove(e) {
+  if (!press || e.pointerId !== press.id) return;
+  const dx = e.clientX - press.x, dy = press.y - e.clientY, len = Math.hypot(dx, dy);
+  if (len < DRAG_PX) return;
+  let a = Math.atan2(dy, dx) * 180 / Math.PI;
+  if (a < 0) a = a < -90 ? 180 : 0;
+  const full = Math.max(110, PULL * Math.min(view.w || 400, view.h || 400));
+  setAim(a, len / full * 100);
+}
+function onPointerUp(e) {
+  if (press && e.pointerId === press.id) press = null;
+}
+
+/* Au clavier : flèches gauche et droite pour l'angle (le canon tourne dans ce
+   sens), haut et bas pour la force, Maj pour 5 crans, Espace ou Entrée pour
+   tirer. */
+function onKey(e) {
+  if (!myTurn() || ["startOverlay", "rulesOverlay", "scoreOverlay"].some((id) => !el(id).hidden)) return;
+  const k = e.shiftKey ? 5 : 1, p = S.players[0];
+  const act = {
+    ArrowLeft: () => setAim(p.angle + k, p.power), ArrowRight: () => setAim(p.angle - k, p.power),
+    ArrowUp: () => setAim(p.angle, p.power + k), ArrowDown: () => setAim(p.angle, p.power - k),
+    " ": onFireClick, Enter: onFireClick,
+  }[e.key];
+  if (!act) return;
+  e.preventDefault();
+  act();
+}
+
+/* ================================================================== RENDU */
+
+function mk(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+const article = (w) => (w === "grappe" ? "la grappe" : w === "gros" ? "un gros obus" : "un obus");
+const plain = (html) => html.replace(/<[^>]+>/g, "");
+const aimLabel = (p) => `${Math.round(elevOf(p.angle))}° ${p.angle < 90 ? "→" : p.angle > 90 ? "←" : "↑"}, force ${Math.round(p.power)}`;
+
+/* Le résultat d'un tir, en une phrase : qui perd combien (la chute comprise),
+   ou de combien il a manqué. */
+function verdict(h) {
+  const p = S.players[h.seat], q = foeOf(h.seat);
+  const tq = h.taken[1 - h.seat], tp = h.taken[h.seat];
+  const fq = h.fall[1 - h.seat], fp = h.fall[h.seat];
+  const of = (f) => (f ? ` (dont ${f} de chute)` : "");
+  let s;
+  if (tq) s = q.ai ? `Touché ! <b>${q.name}</b> perd <b>${tq}</b> PV${of(fq)}.` : `Touché : tu perds <b>${tq}</b> PV${of(fq)}.`;
+  else if (h.land === null) s = "Raté : l'obus sort du terrain.";
+  else {
+    const dir = q.x > h.from ? 1 : -1, off = Math.round((h.land - h.at) * dir);
+    s = `Raté : trop ${off < 0 ? "court" : "long"} de ${Math.abs(off)} m.`;
+  }
+  if (tp) s += p.ai ? ` <b>${p.name}</b> se blesse : −${tp}${of(fp)}.` : ` Tu te blesses : −${tp}${of(fp)}.`;
+  return s;
+}
+
+/* Ce que le dernier tir de l'humain a donné, rappelé à son tour. */
+function lastFeedback() {
+  const h = S.history.filter((x) => x.seat === 0).at(-1);
+  if (!h) return "Glisse sur le terrain dans la direction du tir — plus loin, plus fort —, puis <b>Feu !</b>";
+  return `Ton dernier tir : ${plain(verdict(h)).replace(/^Raté : /, "").replace(/^Touché ! /, "touché, ")}`;
+}
+
+function statusHtml() {
+  const p = cur();
+  if (!p) return "";
+  switch (S.phase) {
+    case "aim": return `À toi. ${lastFeedback()}`;
+    case "ai":
+      return S.plan && S.plan.kind === "aim"
+        ? `<b>${p.name}</b> vise : ${aimLabel(p)}${p.weapon !== "obus" ? ` · <b>${WEAPONS[p.weapon].name}</b>` : ""}.`
+        : `<b>${p.name}</b> réfléchit…`;
+    case "move": return `${who(p, "roules", "roule")} vers la ${S.plan && S.plan.dir < 0 ? "gauche" : "droite"}…`;
+    case "fly":
+    case "boom": return p.ai ? `<b>${p.name}</b> tire ${article(p.weapon)}…` : `Feu ! Tu tires ${article(p.weapon)}…`;
+    case "result": return S.verdict;
+    case "over": {
+      const w = S.players[S.winner], champ = champion() >= 0;
+      if (!w) return S.nul === "cap" ? `${SHOT_CAP} tirs sans vainqueur : manche nulle.` : "💥 Les deux chars sont détruits : manche nulle.";
+      return w.ai ? `💥 Ton char est détruit : <b>${w.name}</b> ${champ ? "remporte la partie" : "gagne la manche"}.`
+                  : `💥 Le char de ${foeOf(S.winner).name} est détruit : <b>tu ${champ ? "remportes la partie" : "gagnes la manche"} !</b>`;
+    }
+    default: return "";
+  }
+}
+
+function buildBoard() {
+  const host = el("opponents");
+  host.innerHTML = "";
+  S.players.forEach((p, pi) => {
+    if (pi === 0) return;
+    const box = mk("div", "player");
+    const row = mk("div", "row");
+    const name = mk("div", "name");
+    name.appendChild(mk("span", null, p.name));
+    const tag = mk("span", "tag", "");
+    name.appendChild(tag);
+    row.appendChild(name);
+    const marks = mk("div", "marks");
+    row.appendChild(marks);
+    box.appendChild(row);
+    const meter = mk("div", "meter");
+    meter.appendChild(mk("i"));
+    box.appendChild(meter);
+    const bubble = mk("span", "bubble");
+    box.appendChild(bubble);
+    const delta = mk("span", "delta");
+    delta.hidden = true;
+    box.appendChild(delta);
+    host.appendChild(box);
+    Object.assign(p, { _box: box, _tag: tag, _meter: meter, _marks: marks, _bubble: bubble, _delta: delta });
+  });
+}
+
+function renderMeter(meter, p) {
+  const hp = Math.max(0, p.hp);
+  meter.classList.toggle("mid", hp < 50 && hp >= 25);
+  meter.classList.toggle("low", hp < 25);
+  meter.style.setProperty("--w", `${hp / START_HP * 100}%`);
+}
+
+/* Les manches gagnées, les armes rares qui restent, le carburant. */
+function renderMarks(host, p) {
+  host.innerHTML = "";
+  if (p.wins) host.appendChild(mk("span", "wins", "★".repeat(p.wins)));
+  for (const w of ["gros", "grappe"]) {
+    host.appendChild(mk("span", p.arms[w] ? "" : "out", `${WEAPONS[w].short} ×${p.arms[w]}`));
+  }
+  host.appendChild(mk("span", p.fuel < 1 ? "out" : "", `⛽ ${Math.floor(p.fuel)} m`));
+}
+
+/* Les PV perdus au tir en cours, sur chaque char touché, une fois le tir joué. */
+function renderDelta(host, seat) {
+  const d = S.taken[seat], on = d > 0 && (S.phase === "boom" || S.phase === "result" || S.phase === "over");
+  host.hidden = !on;
+  if (on) host.textContent = `−${d}`;
+}
+
+/* Les commandes sont posées une fois dans la page : seuls leurs textes et
+   leur état changent. */
+function renderActions() {
+  const mine = myTurn(), me = S.players[0], w = me.weapon;
+  el("btnLeft").disabled = !(mine && canDrive(0, -1));
+  el("btnRight").disabled = !(mine && canDrive(0, 1));
+  el("btnArm").textContent = w === "obus" ? "Obus" : `${WEAPONS[w].label} ×${me.arms[w]}`;
+  el("btnArm").disabled = !(mine && (me.arms.gros > 0 || me.arms.grappe > 0));
+  el("btnFire").disabled = !mine;
+  el("btnFire").classList.toggle("primary", mine);
+  el("angVal").textContent = `${Math.round(elevOf(me.angle))}° ${me.angle < 90 ? "→" : me.angle > 90 ? "←" : "↑"}`;
+  el("powVal").textContent = `${Math.round(me.power)}`;
+  for (const id of ["angDown", "angUp", "powDown", "powUp"]) el(id).disabled = !mine;
+}
+
+function render() {
+  if (!S.players.length || !S.ground) return;
+  const me = S.players[0], live = S.phase !== "over";
+  S.players.forEach((p, pi) => {
+    if (pi === 0 || !p._box) return;
+    p._box.classList.toggle("active", S.current === pi && live);
+    p._tag.textContent = `${Math.max(0, p.hp)} PV`;
+    renderMeter(p._meter, p);
+    renderMarks(p._marks, p);
+    renderDelta(p._delta, pi);
+    const h = p.last;
+    p._bubble.hidden = !h;
+    if (h) {
+      const t = h.taken[1 - pi];
+      p._bubble.className = "bubble" + (t ? " hit" : "");
+      p._bubble.textContent = t ? `toi −${t}` : h.land === null ? "hors du terrain" : "raté";
+    }
+  });
+  el("myTag").textContent = `${Math.max(0, me.hp)} PV`;
+  renderMeter(el("myMeter"), me);
+  renderMarks(el("myMarks"), me);
+  renderDelta(el("myDelta"), 0);
+  el("me").classList.toggle("active", S.current === 0 && live);
+  cv.classList.toggle("aiming", myTurn());
+  renderActions();
+  const wnd = Math.abs(S.wind), arrow = S.wind < 0 ? "←" : "→";
+  el("wind").innerHTML = !live && S.winner >= 0 ? "" : !S.wind ? "Pas de vent"
+                       : `Vent <b>${arrow.repeat(wnd > 7 ? 3 : wnd > 3 ? 2 : 1)}</b> ${wnd}`;
+  el("status").innerHTML = statusHtml();
+  el("log").innerHTML = S.logs.map((l) => `<div>${l}</div>`).join("");
+  el("roundInfo").textContent = `Manche ${S.round} · ${S.players[0].wins} – ${S.players[1].wins}`;
+}
+
+/* ----------------------------------------------------------------- Terrain */
+/* Le canvas prend toute la hauteur de la table, et la largeur qu'il faut pour
+   y montrer le terrain entier en gardant au moins VIEW_MIN de hauteur de
+   monde : sur un téléphone en portrait, beaucoup de ciel ; sur un portable
+   court, des bandes de chaque côté. Le monde a y vers le haut, l'écran vers
+   le bas. Dans le harnais de test, pas de contexte 2D : rien n'est dessiné. */
+const cv = el("field");
+const ctx = cv.getContext ? cv.getContext("2d") : null;
+let view = { w: 0, h: 0, s: 1, dpr: 1 };
+
+function fitCanvas() {
+  const t = el("table");
+  const cs = getComputedStyle(t);
+  const tw = t.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), th = t.clientHeight;
+  if (!(tw > 0 && th > 0)) return false;
+  const w = Math.floor(Math.min(tw, th * W / VIEW_MIN)), h = Math.floor(th);
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (w !== view.w || h !== view.h || dpr !== view.dpr) {
+    view = { w, h, s: w / W, dpr };
+    cv.style.width = `${w}px`;
+    cv.style.height = `${h}px`;
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+  }
+  return true;
+}
+
+const COLORS = ["#8fd3ff", "#ff9a76"];
+const ease = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
+
+/* Où un char est dessiné à l'instant t : il roule, il tombe, ou il est posé. */
+function tankAt(p, t) {
+  if (p.drive) {
+    const u = clamp((t - p.drive.start) / p.drive.dur, 0, 1);
+    const x = p.drive.from + (p.drive.to - p.drive.from) * u;
+    return { x, y: heightAt(S.ground, x) };
+  }
+  if (p.fall) {
+    const u = clamp((t - p.fall.start) / p.fall.dur, 0, 1);
+    return { x: p.x, y: p.fall.from + (p.fall.to - p.fall.from) * u * u };
+  }
+  return { x: p.x, y: p.y };
+}
+
+function draw(t) {
+  const { w, h, s, dpr } = view;
+  const X = (x) => x * s, Y = (y) => h - y * s;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const sky = ctx.createLinearGradient(0, 0, 0, h);
+  sky.addColorStop(0, "#14223a");
+  sky.addColorStop(0.65, "#3b5370");
+  sky.addColorStop(1, "#b88458");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, h);
+
+  // Le sol, et sa lisière.
+  const gr = S.ground, step = Math.max(1, Math.floor(1 / s));
+  ctx.beginPath();
+  ctx.moveTo(0, h);
+  for (let x = 0; x <= W; x += step) ctx.lineTo(X(x), Y(gr[x]));
+  ctx.lineTo(X(W), Y(gr[W]));
+  ctx.lineTo(w, h);
+  ctx.closePath();
+  const earth = ctx.createLinearGradient(0, Y(460), 0, h);
+  earth.addColorStop(0, "#8a6a3c");
+  earth.addColorStop(1, "#3f2d19");
+  ctx.fillStyle = earth;
+  ctx.fill();
+  ctx.beginPath();
+  for (let x = 0; x <= W; x += step) ctx.lineTo(X(x), Y(gr[x]));
+  ctx.strokeStyle = "#9bb85a";
+  ctx.lineWidth = Math.max(1.5, 4 * s);
+  ctx.stroke();
+
+  // Les traces des derniers tirs, pointillées.
+  ctx.setLineDash([2, 5]);
+  ctx.lineWidth = 1.5;
+  S.players.forEach((p, i) => {
+    if (!p.trace) return;
+    ctx.strokeStyle = COLORS[i] + "99";
+    for (const f of p.trace) path(f.pts, f.pts.length / 2, X, Y);
+  });
+  ctx.setLineDash([]);
+
+  // Les chars.
+  S.players.forEach((p, i) => drawTank(p, i, t, X, Y, s));
+
+  // La visée en cours : la tienne pendant ton tour, celle de l'ordinateur quand il la montre.
+  const p = cur();
+  if (p && (S.phase === "aim" || (S.phase === "ai" && S.plan && S.plan.kind === "aim"))) {
+    const a = rad(barrelAngle(p, t)), at = tankAt(p, t);
+    const bx = at.x + Math.cos(a) * BARREL, by = at.y + TANK_H + Math.sin(a) * BARREL;
+    const len = 20 + p.power * 1.3;
+    ctx.setLineDash([5, 5]);
+    ctx.strokeStyle = "rgba(255,255,255,.75)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(X(bx), Y(by));
+    ctx.lineTo(X(bx + Math.cos(a) * len), Y(by + Math.sin(a) * len));
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // L'obus en vol (et les bombes d'une grappe), avec leur sillage.
+  if (S.flight) {
+    const st = (t - S.flight.start) / 1000 * TIME_SCALE;
+    S.flight.sim.flights.forEach((f) => {
+      const local = st - f.t0;
+      if (local < 0) return;
+      const n = Math.min(f.pts.length / 2, Math.floor(local / DT) + 1);
+      ctx.strokeStyle = "rgba(255,240,200,.55)";
+      ctx.lineWidth = 1.5;
+      path(f.pts, n, X, Y);
+      if (local > f.t) return;
+      const x = f.pts[2 * n - 2], y = f.pts[2 * n - 1];
+      if (Y(y) < 0) {
+        // Au-dessus de la vue : une flèche en haut, à son aplomb.
+        ctx.fillStyle = "#fff3c4";
+        ctx.beginPath();
+        ctx.moveTo(X(x), 3);
+        ctx.lineTo(X(x) - 6, 13);
+        ctx.lineTo(X(x) + 6, 13);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = "#fff3c4";
+        ctx.beginPath();
+        ctx.arc(X(x), Y(y), Math.max(2.5, 4 * s), 0, 2 * Math.PI);
+        ctx.fill();
+      }
+    });
+  }
+
+  // Les explosions, puis les PV perdus qui montent.
+  S.booms = S.booms.filter((b) => t - b.start < 800);
+  for (const b of S.booms) {
+    const u = (t - b.start) / 800;
+    if (u < 0) continue;
+    const r = b.r * s * (0.35 + 0.9 * ease(u));
+    const gl = ctx.createRadialGradient(X(b.x), Y(b.y), 0, X(b.x), Y(b.y), r);
+    gl.addColorStop(0, `rgba(255,245,200,${1 - u})`);
+    gl.addColorStop(0.4, `rgba(255,170,60,${0.9 * (1 - u)})`);
+    gl.addColorStop(1, "rgba(220,60,30,0)");
+    ctx.fillStyle = gl;
+    ctx.beginPath();
+    ctx.arc(X(b.x), Y(b.y), r, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  S.floats = S.floats.filter((f) => t - f.start < 1600);
+  ctx.font = "800 15px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  for (const f of S.floats) {
+    const u = (t - f.start) / 1600;
+    if (u < 0) continue;
+    ctx.fillStyle = `rgba(255,120,100,${1 - u * u})`;
+    ctx.fillText(f.text, X(f.x), Y(f.y) - 34 - 30 * u);
+  }
+}
+
+function path(pts, n, X, Y) {
+  if (n < 2) return;
+  ctx.beginPath();
+  ctx.moveTo(X(pts[0]), Y(pts[1]));
+  for (let k = 1; k < n; k++) ctx.lineTo(X(pts[2 * k]), Y(pts[2 * k + 1]));
+  ctx.stroke();
+}
+
+/* L'angle du canon à l'écran : celui de l'ordinateur pivote jusqu'à sa visée. */
+function barrelAngle(p, t) {
+  if (!p.swing) return p.angle;
+  const u = ease((t - p.swing.start) / p.swing.dur);
+  return p.swing.from + (p.swing.to - p.swing.from) * u;
+}
+
+/* Un char : chenilles, caisse, tourelle et canon, à sa couleur ; détruit, noirci. */
+function drawTank(p, i, t, X, Y, s) {
+  const at = tankAt(p, t), dead = p.hp <= 0;
+  ctx.save();
+  ctx.translate(X(at.x), Y(at.y));
+  const k = Math.max(s, 0.45);   // un char reste lisible sur un petit écran
+  ctx.scale(k, -k);
+  const a = rad(barrelAngle(p, t));
+  ctx.strokeStyle = dead ? "#3a3a3a" : "#e9eef2";
+  ctx.lineWidth = 4;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(0, TANK_H);
+  ctx.lineTo(Math.cos(a) * BARREL, TANK_H + Math.sin(a) * BARREL);
+  ctx.stroke();
+  ctx.fillStyle = dead ? "#2b2b2b" : COLORS[i];
+  ctx.beginPath();
+  ctx.arc(0, TANK_H, 8, 0, Math.PI);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-17, 3);
+  ctx.lineTo(17, 3);
+  ctx.lineTo(13, TANK_H);
+  ctx.lineTo(-13, TANK_H);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = dead ? "#1c1c1c" : "#2a2f36";
+  ctx.beginPath();
+  ctx.roundRect ? ctx.roundRect(-18, -1, 36, 6, 3) : ctx.rect(-18, -1, 36, 6);
+  ctx.fill();
+  ctx.restore();
+}
+
+function frame() {
+  requestAnimationFrame(frame);
+  if (!S.ground || !fitCanvas()) return;
+  draw(now());
+}
+
+/* ============================================================== Interface */
+/* Toujours deux joueurs : toi et un adversaire « sharp ». */
+const PLAYERS = 2;
+
+function startGame(nPlayers = PLAYERS) {
+  el("startOverlay").hidden = true;
+  el("scoreOverlay").hidden = true;
+  newGame(nPlayers);
+}
+
+el("btnStart").addEventListener("click", () => startGame());
+el("btnNew").addEventListener("click", () => {
+  el("scoreOverlay").hidden = true;
+  el("startOverlay").hidden = false;
+});
+el("btnRules").addEventListener("click", () => { el("rulesOverlay").hidden = false; });
+el("btnRules2").addEventListener("click", () => { el("rulesOverlay").hidden = false; });
+el("btnCloseRules").addEventListener("click", () => { el("rulesOverlay").hidden = true; });
+el("btnNext").addEventListener("click", () => {
+  el("scoreOverlay").hidden = true;
+  if (el("btnNext").dataset.over) newGame(S.players.length);
+  else startRound();
+});
+el("btnLeft").addEventListener("click", () => onDriveClick(-1));
+el("btnRight").addEventListener("click", () => onDriveClick(1));
+el("btnArm").addEventListener("click", onWeaponClick);
+el("btnFire").addEventListener("click", onFireClick);
+el("angDown").addEventListener("click", () => onAngleClick(-1));
+el("angUp").addEventListener("click", () => onAngleClick(1));
+el("powDown").addEventListener("click", () => onPowerClick(-1));
+el("powUp").addEventListener("click", () => onPowerClick(1));
+cv.addEventListener("pointerdown", onPointerDown);
+cv.addEventListener("pointermove", onPointerMove);
+cv.addEventListener("pointerup", onPointerUp);
+cv.addEventListener("pointercancel", onPointerUp);
+if (document.addEventListener) document.addEventListener("keydown", onKey);
+if (ctx && typeof requestAnimationFrame === "function") requestAnimationFrame(frame);
+</script>
+</body>
+</html>
